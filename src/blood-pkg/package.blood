@@ -1,0 +1,5 @@
+Package {
+    name: "blood-pkg"
+    version: "0.1.0"
+    entry: "bloodos.pkg.main"
+}

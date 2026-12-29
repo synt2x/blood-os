@@ -1,0 +1,5 @@
+module apps.terminal
+
+fn main() {
+    print("Blood Terminal")
+}

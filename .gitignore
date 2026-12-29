@@ -1,0 +1,6 @@
+﻿toolchain/
+linux/out/
+linux/*.pyc
+__pycache__/
+*.png
+*.log

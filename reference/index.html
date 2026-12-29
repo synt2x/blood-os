@@ -1,0 +1,192 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Blood OS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=7">
+</head>
+<body>
+  <div id="boot-screen">
+    <div class="boot-logo">
+      <div class="boot-mark">
+        <svg viewBox="0 0 64 64" width="84" height="84" aria-hidden="true">
+          <defs>
+            <linearGradient id="bootDropG" x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stop-color="#d45a5a"/>
+              <stop offset="100%" stop-color="#7a1414"/>
+            </linearGradient>
+          </defs>
+          <path fill="url(#bootDropG)" d="M32 5C32 5 11 30 11 41.5C11 53.374 20.402 63 32 63C43.598 63 53 53.374 53 41.5C53 30 32 5 32 5Z"/>
+          <path fill="rgba(255,255,255,0.14)" d="M24 30c-2.8 4.8-4.2 8.4-4.2 11.8c0 3.2 1.2 6.1 3.2 8.2c-4.2-2.8-6.8-7.6-6.8-12.9c0-4.7 2.6-10.2 7.8-17.1Z"/>
+        </svg>
+      </div>
+      <div class="boot-wordmark">BLOOD <span>OS</span></div>
+      <div class="boot-status" id="boot-status">Запуск</div>
+      <div class="boot-bar"><div class="boot-bar-fill" id="boot-bar-fill"></div></div>
+      <div class="boot-version">Nova Edition / build 1.1</div>
+    </div>
+  </div>
+
+  <div id="desktop" class="desktop">
+    <div class="desktop-icons" id="desktop-icons"></div>
+    <div id="windows"></div>
+    <div id="context-menu" class="context-menu hidden" role="menu">
+      <button class="context-item" data-action="refresh">
+        <span class="ctx-ico" id="ctx-ico-refresh"></span><span>Обновить</span>
+      </button>
+      <div class="context-sep"></div>
+      <button class="context-item" data-action="new-folder">
+        <span class="ctx-ico" id="ctx-ico-folder"></span><span>Создать папку</span>
+      </button>
+      <button class="context-item" data-action="new-file">
+        <span class="ctx-ico" id="ctx-ico-file"></span><span>Создать текстовый файл</span>
+      </button>
+      <div class="context-sep"></div>
+      <button class="context-item" data-action="display-settings">
+        <span class="ctx-ico" id="ctx-ico-display"></span><span>Параметры экрана</span>
+      </button>
+      <button class="context-item" data-action="personalize">
+        <span class="ctx-ico" id="ctx-ico-personalize"></span><span>Персонализация</span>
+      </button>
+    </div>
+  </div>
+
+  <div id="start-menu" class="start-menu hidden" aria-label="Пуск">
+    <div class="start-top">
+      <div class="start-search-wrap">
+        <span class="start-search-ico" id="start-search-ico"></span>
+        <input id="start-search" type="text" placeholder="Поиск приложений, файлов и параметров" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
+    <div class="start-body">
+      <div class="start-section-head">
+        <span class="start-section-title">Закреплено</span>
+      </div>
+      <div class="start-pinned" id="start-pinned"></div>
+      <div class="start-section-head">
+        <span class="start-section-title">Рекомендуемое</span>
+        <button class="start-all-link" id="start-all-apps-btn">Все приложения</button>
+      </div>
+      <div class="start-recommended" id="start-recommended"></div>
+    </div>
+    <div class="start-footer">
+      <button class="start-user" id="start-user-btn">
+        <span class="user-avatar" id="start-user-avatar">U</span>
+        <span class="user-name" id="start-user-name">Пользователь</span>
+      </button>
+      <button class="start-power" id="start-power-btn" title="Питание" aria-label="Питание">
+        <span id="start-power-ico"></span>
+      </button>
+    </div>
+  </div>
+
+  <div id="power-menu" class="flyout-menu hidden">
+    <button class="flyout-item" data-power="lock"><span class="flyout-ico" data-fly-ico="lock"></span><span>Заблокировать</span></button>
+    <button class="flyout-item" data-power="sleep"><span class="flyout-ico" data-fly-ico="sleep"></span><span>Спящий режим</span></button>
+    <button class="flyout-item" data-power="restart"><span class="flyout-ico" data-fly-ico="restart"></span><span>Перезагрузка</span></button>
+    <button class="flyout-item" data-power="shutdown"><span class="flyout-ico" data-fly-ico="shutdown"></span><span>Завершение работы</span></button>
+  </div>
+
+  <div id="quick-settings" class="quick-settings hidden">
+    <div class="qs-grid">
+      <button class="qs-tile" data-qs="wifi">
+        <span class="qs-ico" id="qs-ico-wifi"></span>
+        <span class="qs-label">Wi-Fi</span>
+      </button>
+      <button class="qs-tile" data-qs="bluetooth">
+        <span class="qs-ico" id="qs-ico-bt"></span>
+        <span class="qs-label">Bluetooth</span>
+      </button>
+      <button class="qs-tile" data-qs="night">
+        <span class="qs-ico" id="qs-ico-night"></span>
+        <span class="qs-label">Ночной свет</span>
+      </button>
+      <button class="qs-tile" data-qs="focus">
+        <span class="qs-ico" id="qs-ico-focus"></span>
+        <span class="qs-label">Фокус</span>
+      </button>
+    </div>
+    <div class="qs-sliders">
+      <div class="qs-slider-row">
+        <span class="qs-slider-ico" id="qs-ico-vol"></span>
+        <input type="range" id="qs-volume" min="0" max="100" value="70">
+        <span class="qs-slider-val" id="qs-volume-val">70</span>
+      </div>
+      <div class="qs-slider-row">
+        <span class="qs-slider-ico" id="qs-ico-bright"></span>
+        <input type="range" id="qs-brightness" min="40" max="100" value="100">
+        <span class="qs-slider-val" id="qs-brightness-val">100</span>
+      </div>
+    </div>
+    <div class="qs-footer">
+      <span class="qs-battery" id="qs-battery"></span>
+      <button class="qs-settings-link" id="qs-open-settings" title="Настройки">
+        <span id="qs-ico-settings"></span>
+      </button>
+    </div>
+  </div>
+
+  <div id="calendar-panel" class="calendar-panel hidden">
+    <div class="cal-header">
+      <div class="cal-header-time" id="cal-header-time">00:00:00</div>
+      <div class="cal-header-date" id="cal-header-date"></div>
+    </div>
+    <div class="cal-month-nav">
+      <button class="cal-nav-btn" id="cal-prev" aria-label="Предыдущий месяц">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m15 18-6-6 6-6"/></svg>
+      </button>
+      <div class="cal-month-label" id="cal-month-label"></div>
+      <button class="cal-nav-btn" id="cal-next" aria-label="Следующий месяц">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
+    </div>
+    <div class="cal-grid" id="cal-grid"></div>
+  </div>
+
+  <div id="taskbar" class="taskbar">
+    <div class="taskbar-left"></div>
+    <div class="taskbar-center">
+      <button class="tb-btn start-btn" id="start-btn" aria-label="Пуск" title="Пуск">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <defs>
+            <linearGradient id="tbDrop" x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stop-color="#d45a5a"/>
+              <stop offset="100%" stop-color="#7a1414"/>
+            </linearGradient>
+          </defs>
+          <path fill="url(#tbDrop)" d="M12 2C12 2 4.5 11 4.5 15.2C4.5 19.508 7.858 23 12 23C16.142 23 19.5 19.508 19.5 15.2C19.5 11 12 2 12 2Z"/>
+        </svg>
+      </button>
+      <button class="tb-btn" id="tb-search-btn" aria-label="Поиск" title="Поиск">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="m16.5 16.5 3.5 3.5"/></svg>
+      </button>
+      <div class="taskbar-apps" id="taskbar-apps"></div>
+    </div>
+    <div class="taskbar-right">
+      <div class="taskbar-widget" id="taskbar-widget" title="Погода">
+        <span class="widget-temp" id="widget-temp">8°C</span>
+      </div>
+      <button class="tray-group" id="tray-quick-btn" aria-label="Быстрые настройки">
+        <span class="tray-ico" id="tray-net-ico" title="Сеть"></span>
+        <span class="tray-ico" id="tray-vol-ico" title="Звук"></span>
+        <span class="tray-ico" id="tray-bat-ico" title="Батарея"></span>
+      </button>
+      <button class="tray-lang" id="tray-lang" title="Язык ввода">РУС</button>
+      <button class="tray-clock" id="tray-clock-btn" aria-label="Часы и календарь">
+        <div class="tray-time" id="tray-time">00:00</div>
+        <div class="tray-date" id="tray-date">01.01.2026</div>
+      </button>
+    </div>
+  </div>
+
+  <script src="app.js?v=7"></script>
+</body>
+</html>
+
+
+
+

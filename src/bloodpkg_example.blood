@@ -1,0 +1,29 @@
+﻿namespace bloodpkg.example
+
+struct Manifest {
+    id: str,
+    version: str,
+    trust: str,
+    network: bool,
+}
+
+pub fn parse_trust(s: str) -> str fails { std.Malformed } {
+    let t = s.trim()
+    if t == "first-party" { return "first-party" }
+    if t == "untrusted" { return "untrusted" }
+    fail std.Malformed {}
+}
+
+pub fn validate(m: Manifest) -> str {
+    if m.id.is_empty() { return "missing id" }
+    if m.trust == "untrusted" && m.network {
+        return "untrusted app cannot request network"
+    }
+    "ok"
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text("manifest.toml")?
+    std.sys.Stdio.write_out("read manifest\n")?
+    std.sys.Stdio.write_out(text)?
+}

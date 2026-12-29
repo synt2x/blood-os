@@ -1,0 +1,248 @@
+namespace bloodos.pkg
+
+// ????????? ??? ??????? (?? ???????? 0.0.26)
+fn spec_version() -> str { "1" }
+fn entry_prefix() -> str { "/usr/lib/bloodos/apps/" }
+fn sha_prefix() -> str { "sha256:" }
+
+struct Manifest {
+    spec_version: str,
+    id: str,
+    name: str,
+    version: str,
+    entry: str,
+    integrity: str,
+    origin: str,
+    release: str,
+    trust: str,
+    network: bool,
+    fs_read: str,     // ????? ??????, ????. "["$HOME/Documents"]"
+    fs_write: str,
+    exec: str,        // ????? ??????, ????. "[]" ??? "[\"ls\"]"
+}
+
+struct Check {
+    ok: bool,
+    message: str,
+}
+
+// ---------- ????????? ????????? ----------
+
+fn cut_comment(line: str) -> str {
+    let idx = line.find("#") ?? line.len()
+    line[0..idx].trim()
+}
+
+fn key_of(line: str) -> str {
+    let idx = line.find("=") ?? line.len()
+    line[0..idx].trim()
+}
+
+fn value_of(line: str) -> str {
+    let idx = line.find("=") ?? line.len()
+    if idx >= line.len() { return "" }
+    line[idx + 1..line.len()].trim()
+}
+
+fn strip_quotes(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2 && t.starts_with("\"") && t.ends_with("\"") {
+        let inner = t[1..t.len() - 1]
+        return inner.clone()
+    }
+    let owned = t
+    owned
+}
+
+fn strip_brackets(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2 && t.starts_with("[") && t.ends_with("]") {
+        let inner = t[1..t.len() - 1]
+        return inner.clone()
+    }
+    t.clone()
+}
+
+fn is_array_empty(s: str) -> bool {
+    let t = s.trim()
+    t.is_empty() || t == "[]"
+}
+
+fn list_items(s: str) -> str {
+    // ?????????? "" ??? ??????? ??????, ????? ????? ??????????
+    let inner = strip_brackets(s)
+    let t = inner.trim()
+    if t.is_empty() { return "" }
+    t
+}
+
+fn paths_ok(raw: str) -> str {
+    // "" = ok, ????? ????????? ?? ??????
+    let items = list_items(raw)
+    if items.is_empty() { return "" }
+    for item in items.split(",") {
+        let p = strip_quotes(item.trim())
+        if p.is_empty() { continue }
+        if !p.starts_with("$$HOME/") && p != "$$HOME" {
+            return "${p}: v0 allows paths inside $$HOME only"
+        }
+        let dotdot = p.find("..") ?? p.len()
+        if dotdot < p.len() {
+            return "${p}: path traversal is not allowed"
+        }
+    }
+    ""
+}
+
+fn to_aa_path(p: str) -> str {
+    // "$HOME/Documents" -> "@{HOME}/Documents"
+    if p.starts_with("$$HOME") {
+        let rest = p[5..p.len()].clone()
+        let out = "@{HOME}"
+        out.push(rest)
+        return out
+    }
+    p.clone()
+}
+
+fn render_fs_rules(raw: str, mode: str) -> str {
+    let items = list_items(raw)
+    if items.is_empty() { return "" }
+    let out = ""
+    for item in items.split(",") {
+        let p = strip_quotes(item.trim())
+        if p.is_empty() { continue }
+        let aa = to_aa_path(p)
+        if mode == "read" {
+            out.push("  owner ${aa} r,\n")
+            out.push("  owner ${aa}/** r,\n")
+        } else {
+            out.push("  owner ${aa} rwk,\n")
+            out.push("  owner ${aa}/** rwk,\n")
+        }
+    }
+    out
+}
+
+// ---------- ??????? (???????????? TOML: key = value) ----------
+
+pub fn parse(text: str) -> Manifest {
+    let m = Manifest {
+        spec_version: "", id: "", name: "", version: "", entry: "",
+        integrity: "", origin: "", release: "",
+        trust: "", network: false, fs_read: "[]", fs_write: "[]", exec: "[]",
+    }
+    for raw in text.split("\n") {
+        let line = cut_comment(raw).trim()
+        if line.is_empty() { continue }
+        let k = key_of(line)
+        if k.is_empty() { continue }
+        let v = value_of(line)
+        if k == "spec_version" { m.spec_version = strip_quotes(v.clone()) }
+        if k == "id"           { m.id = strip_quotes(v.clone()) }
+        if k == "name"         { m.name = strip_quotes(v.clone()) }
+        if k == "version"      { m.version = strip_quotes(v.clone()) }
+        if k == "entry"        { m.entry = strip_quotes(v.clone()) }
+        if k == "integrity"    { m.integrity = strip_quotes(v.clone()) }
+        if k == "origin"       { m.origin = strip_quotes(v.clone()) }
+        if k == "release"      { m.release = strip_quotes(v.clone()) }
+        if k == "trust"        { m.trust = strip_quotes(v.clone()) }
+        if k == "network"      { m.network = (v.clone().trim() == "true") }
+        if k == "read"         { m.fs_read = v.clone() }
+        if k == "write"        { m.fs_write = v.clone() }
+        if k == "exec"         { m.exec = v }
+    }
+    m
+}
+
+// ---------- ????????? ----------
+
+pub fn validate(m: Manifest) -> Check {
+    if m.spec_version != spec_version() {
+        return Check { ok: false, message: "unsupported spec_version (expected ${spec_version()})" }
+    }
+    if m.id.is_empty() {
+        return Check { ok: false, message: "missing [app] id" }
+    }
+    if !m.entry.starts_with(entry_prefix()) {
+        return Check { ok: false, message: "entry must be under ${entry_prefix()}" }
+    }
+    if !m.integrity.starts_with(sha_prefix()) {
+        return Check { ok: false, message: "integrity must be sha256:<hex>" }
+    }
+    let hex = m.integrity[sha_prefix().len()..m.integrity.len()].clone()
+    if hex.len() != 64 {
+        return Check { ok: false, message: "sha256 digest must be 64 hex chars" }
+    }
+    if m.origin.is_empty() || m.release.is_empty() {
+        return Check { ok: false, message: "missing [source] origin/release (pinned)" }
+    }
+    if m.trust != "first-party" && m.trust != "untrusted" {
+        return Check { ok: false, message: "trust must be first-party or untrusted" }
+    }
+
+    // ??????? ????? ??? untrusted: ????, ?????? ? exec ? ??????
+    if m.trust == "untrusted" {
+        if m.network {
+            return Check { ok: false, message: "untrusted app cannot request network" }
+        }
+        if !list_items(m.fs_write.clone()).is_empty() {
+            return Check { ok: false, message: "untrusted app cannot request fs write" }
+        }
+        if !list_items(m.exec.clone()).is_empty() {
+            return Check { ok: false, message: "untrusted app cannot request exec" }
+        }
+    }
+
+    // ????: ??? ???? ? ?????? $HOME ? ??? ..
+    let r = paths_ok(m.fs_read.clone())
+    if !r.is_empty() { return Check { ok: false, message: r } }
+    let w = paths_ok(m.fs_write.clone())
+    if !w.is_empty() { return Check { ok: false, message: w } }
+
+    Check { ok: true, message: "ok" }
+}
+
+// ---------- ?????? AppArmor-??????? ----------
+
+pub fn render_profile(m: Manifest) -> str {
+    let out = ""
+    out.push("#include <tunables/global>\n\n")
+    out.push("profile ${m.id} ${m.entry} {\n")
+    out.push("  #include <abstractions/base>\n\n")
+    out.push("  ${m.entry} mr,\n")
+    out.push("  /usr/lib/bloodos/apps/** r,\n\n")
+
+    let read_rules = render_fs_rules(m.fs_read.clone(), "read")
+    if !read_rules.is_empty() { out.push(read_rules); out.push("\n") }
+    let write_rules = render_fs_rules(m.fs_write.clone(), "write")
+    if !write_rules.is_empty() { out.push(write_rules); out.push("\n") }
+
+    if m.network {
+        out.push("  network inet stream,\n")
+        out.push("  network inet6 stream,\n\n")
+    }
+
+    out.push("  # explicitly deny sensitive areas\n")
+    out.push("  deny /proc/*/mem rwklx,\n")
+    out.push("  deny /proc/*/maps r,\n")
+    out.push("  deny /proc/*/fd/** rwklx,\n")
+    out.push("  deny /proc/sys/** rwklx,\n")
+    out.push("  deny /sys/** rwklx,\n")
+    out.push("  deny ptrace,\n")
+    out.push("  deny owner @{HOME}/.ssh/** rwklx,\n")
+    out.push("  deny owner @{HOME}/.gnupg/** rwklx,\n")
+    out.push("}\n")
+    out
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let text = std.sys.Fs.read_text("manifest.toml") ?? ""
+    let m = parse(text)
+    let c = validate(m)
+    if !c.ok {
+        std.sys.Stdio.write_out("manifest rejected: ${c.message}\n")?
+        return
+    }
+    std.sys.Stdio.write_out(render_profile(m))?
+}

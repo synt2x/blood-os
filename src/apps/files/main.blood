@@ -1,0 +1,5 @@
+module apps.files
+
+fn main() {
+    print("Blood Files")
+}

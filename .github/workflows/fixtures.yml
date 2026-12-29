@@ -1,0 +1,25 @@
+name: blood-pkg fixtures
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    env:
+      BLOOD_VER: "0.0.26" # pinned (manifest/CI policy)
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood toolchain
+        run: |
+          bash linux/install-blood.sh "$HOME/.blood"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: blood check
+        run: blood check
+        working-directory: src/blood-pkg
+
+      - name: Run fixture checks
+        run: bash fixtures/run-checks.sh

@@ -1,0 +1,5 @@
+module apps.settings
+
+fn main() {
+    print("Blood Settings")
+}

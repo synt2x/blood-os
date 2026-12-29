@@ -1,0 +1,5 @@
+Package {
+    name: "bloodos"
+    version: "0.1.0"
+    entry: "bloodos.main"
+}

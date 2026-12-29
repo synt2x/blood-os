@@ -1,0 +1,21 @@
+spec_version = "1"
+
+[app]
+id = "evil.app"
+name = "Bad Fixture"
+version = "0.1.0"
+entry = "/usr/lib/bloodos/apps/evil.app/evil"
+integrity = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+[source]
+origin = "github:someone/evil"
+release = "v0.1.0"
+trust = "untrusted"
+
+[permissions]
+network = true
+exec = ["sh"]
+
+[permissions.fs]
+read = ["$HOME/Documents"]
+write = ["$HOME/Documents"]

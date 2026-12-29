@@ -1,0 +1,11 @@
+// Blood-OS desktop shell (entry point)
+// Target: Linux userspace, native, no GC.
+// Reference UI: ../../reference/index.html
+
+module desktop.main
+
+fn main() {
+    // TODO: initialize display/session, load theme, launch shell
+    // Shell components: wallpaper, taskbar, start menu, window manager, tray.
+    print("Blood-OS desktop starting...")
+}

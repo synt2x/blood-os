@@ -1,0 +1,16 @@
+﻿namespace bloodos
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("\x1b[2J\x1b[H")?
+    std.sys.Stdio.write_out("\x1b[31m  ====================================\x1b[0m\n")?
+    std.sys.Stdio.write_out("\x1b[31m  BLOOD-OS\x1b[0m  (Linux kernel + Blood)\n")?
+    std.sys.Stdio.write_out("\x1b[2m  The fastest OS. Native. No GC.\x1b[0m\n")?
+    std.sys.Stdio.write_out("\x1b[31m  ====================================\x1b[0m\n\n")?
+    std.sys.Stdio.write_out("\x1b[1m  [Пуск]\x1b[0m\n")?
+    std.sys.Stdio.write_out("  1. Файлы      4. Калькулятор  7. О системе\n")?
+    std.sys.Stdio.write_out("  2. Терминал   5. Часы          0. Выход\n")?
+    std.sys.Stdio.write_out("  3. Блокнот    6. Настройки\n\n")?
+    std.sys.Stdio.write_out("\x1b[1m  Команды:\x1b[0m help  menu  about  settings  time  reboot  exit\n\n")?
+    std.sys.Stdio.write_out("  \x1b[2mblood-os>\x1b[0m ")?
+    std.sys.Stdio.write_out("готово (интерактивная оболочка — следующий этап)\n")?
+}

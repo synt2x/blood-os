@@ -1,0 +1,5 @@
+module apps.clock
+
+fn main() {
+    print("Blood Clock")
+}

@@ -1,0 +1,5 @@
+module apps.notepad
+
+fn main() {
+    print("Blood Notepad")
+}

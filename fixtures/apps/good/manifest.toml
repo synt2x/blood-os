@@ -1,0 +1,21 @@
+spec_version = "1"
+
+[app]
+id = "bloodos.hello"
+name = "Hello Fixture"
+version = "0.1.0"
+entry = "/usr/lib/bloodos/apps/bloodos.hello/hello"
+integrity = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+[source]
+origin = "github:blood-os/fixtures"
+release = "v0.1.0"
+trust = "first-party"
+
+[permissions]
+network = false
+exec = []
+
+[permissions.fs]
+read = ["$HOME/Documents"]
+write = []

@@ -25,7 +25,7 @@ jobs:
           BLOOD_CPU: generic
         run: |
           cd src/bloodos
-          blood build -o bloodos-linux main.blood
+          blood build -o bloodos-linux
 
       - name: Upload binary
         uses: actions/upload-artifact@v4

@@ -1,16 +1,104 @@
-﻿namespace bloodos
+namespace bloodos
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("\x1b[2J\x1b[H")?
-    std.sys.Stdio.write_out("\x1b[31m  ====================================\x1b[0m\n")?
-    std.sys.Stdio.write_out("\x1b[31m  BLOOD-OS\x1b[0m  (Linux kernel + Blood)\n")?
-    std.sys.Stdio.write_out("\x1b[2m  The fastest OS. Native. No GC.\x1b[0m\n")?
-    std.sys.Stdio.write_out("\x1b[31m  ====================================\x1b[0m\n\n")?
-    std.sys.Stdio.write_out("\x1b[1m  [Пуск]\x1b[0m\n")?
-    std.sys.Stdio.write_out("  1. Файлы      4. Калькулятор  7. О системе\n")?
-    std.sys.Stdio.write_out("  2. Терминал   5. Часы          0. Выход\n")?
-    std.sys.Stdio.write_out("  3. Блокнот    6. Настройки\n\n")?
-    std.sys.Stdio.write_out("\x1b[1m  Команды:\x1b[0m help  menu  about  settings  time  reboot  exit\n\n")?
-    std.sys.Stdio.write_out("  \x1b[2mblood-os>\x1b[0m ")?
-    std.sys.Stdio.write_out("готово (интерактивная оболочка — следующий этап)\n")?
+fn trim_line(s: str) -> str {
+    let t = s.trim()
+    if t.ends_with("\r") {
+        let inner = t[0..t.len() - 1]
+        return inner.trim()
+    }
+    t
+}
+
+fn cmd_name(line: str) -> str {
+    let t = trim_line(line)
+    let idx = t.find(" ") ?? t.len()
+    let head = t[0..idx]
+    head.trim()
+}
+
+fn cmd_arg(line: str) -> str {
+    let t = trim_line(line)
+    let idx = t.find(" ") ?? t.len()
+    if idx >= t.len() { return "" }
+    let rest = t[idx + 1..t.len()]
+    rest.trim()
+}
+
+fn print_line(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(text)?
+    std.sys.Stdio.write_out("\n")?
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Stdio.write_out("Blood-OS 0.1 (generic)\n")?
+    std.sys.Stdio.write_out("Type 'help' for commands.\n")?
+    let buf = std.bytes.Bytes.new()
+    let line = std.bytes.Bytes.new()
+    loop {
+        std.sys.Stdio.write_out("bloodos> ")?
+        loop {
+            let n = std.sys.Stdio.read_in(mut buf)?
+            if n == 0 {
+                std.sys.Stdio.write_out("\n")?
+                return
+            }
+            let view = buf.view_of()
+            let i: u64 = 0
+            let found = false
+            loop {
+                if i >= view.len() { break }
+                let b = view[i]
+                if b == 10 {
+                    let j: u64 = 0
+                    loop {
+                        if j >= i { break }
+                        line.push_byte(view[j])
+                        j = j + 1
+                    }
+                    let rest = std.bytes.Bytes.new()
+                    let k = i + 1
+                    loop {
+                        if k >= view.len() { break }
+                        rest.push_byte(view[k])
+                        k = k + 1
+                    }
+                    buf = rest
+                    found = true
+                    break
+                }
+                i = i + 1
+            }
+            if found { break }
+            let v2 = buf.view_of()
+            let m: u64 = 0
+            loop {
+                if m >= v2.len() { break }
+                line.push_byte(v2[m])
+                m = m + 1
+            }
+            buf = std.bytes.Bytes.new()
+        }
+
+        let s = line.to_str()?
+        line = std.bytes.Bytes.new()
+        let cmd = cmd_name(s)
+        if cmd.is_empty() { continue }
+        if cmd == "help" {
+            print_line("commands: help ver echo exit")?
+            continue
+        }
+        if cmd == "ver" {
+            print_line("Blood-OS 0.1.0-generic (linux, Blood)")?
+            continue
+        }
+        if cmd == "echo" {
+            print_line(cmd_arg(s))?
+            continue
+        }
+        if cmd == "exit" {
+            print_line("bye")?
+            break
+        }
+        print_line("unknown command: ${cmd} (try help)")?
+    }
 }

@@ -21,6 +21,8 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Build bloodos
+        env:
+          BLOOD_CPU: generic
         run: |
           cd src/bloodos
           blood build -o bloodos-linux main.blood

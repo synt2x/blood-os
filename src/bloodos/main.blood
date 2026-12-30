@@ -24,37 +24,84 @@ fn cmd_arg(line: str) -> str {
     rest.trim()
 }
 
+fn print_line(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(text)?
+    std.sys.Stdio.write_out("\n")?
+}
+
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     std.sys.Stdio.write_out("Blood-OS 0.1 (generic)\n")?
     std.sys.Stdio.write_out("Type 'help' for commands.\n")?
-    let input = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
-    let text = input.to_str()?
-    let lines = text.split("\n")
-    let i: u64 = 0
+    let buf = std.bytes.Bytes.new()
+    let line = std.bytes.Bytes.new()
     loop {
-        if i >= lines.len() { break }
         std.sys.Stdio.write_out("bloodos> ")?
-        let line = lines[i]
-        let cmd = cmd_name(line)
-        if cmd == "exit" {
-            std.sys.Stdio.write_out("bye\n")?
-            return
+        loop {
+            let view = buf.view_of()
+            let i: u64 = 0
+            let found = false
+            loop {
+                if i >= view.len() { break }
+                let b = view[i]
+                if b == 10 {
+                    let j: u64 = 0
+                    loop {
+                        if j >= i { break }
+                        line.push_byte(view[j])
+                        j = j + 1
+                    }
+                    let rest = std.bytes.Bytes.new()
+                    let k = i + 1
+                    loop {
+                        if k >= view.len() { break }
+                        rest.push_byte(view[k])
+                        k = k + 1
+                    }
+                    buf = rest
+                    found = true
+                    break
+                }
+                i = i + 1
+            }
+            if found { break }
+
+            let v2 = buf.view_of()
+            let m: u64 = 0
+            loop {
+                if m >= v2.len() { break }
+                line.push_byte(v2[m])
+                m = m + 1
+            }
+            buf = std.bytes.Bytes.new()
+
+            let n = std.sys.Stdio.read_in(mut buf)?
+            if n == 0 {
+                if line.len() > 0 { break }
+                std.sys.Stdio.write_out("\n")?
+                return
+            }
         }
-        if cmd.is_empty() {
-            i = i + 1
+
+        let s = line.to_str()?
+        line = std.bytes.Bytes.new()
+        let cmd = cmd_name(s)
+        if cmd.is_empty() { continue }
+        if cmd == "help" {
+            print_line("commands: help ver echo exit")?
             continue
         }
-        if cmd == "help" {
-            std.sys.Stdio.write_out("commands: help ver echo exit\n")?
-        } else if cmd == "ver" {
-            std.sys.Stdio.write_out("Blood-OS 0.1.0-generic (linux, Blood)\n")?
-        } else if cmd == "echo" {
-            let a = cmd_arg(line)
-            std.sys.Stdio.write_out(a)?
-            std.sys.Stdio.write_out("\n")?
-        } else {
-            std.sys.Stdio.write_out("unknown command: ${cmd} (try help)\n")?
+        if cmd == "ver" {
+            print_line("Blood-OS 0.1.0-generic (linux, Blood)")?
+            continue
         }
-        i = i + 1
+        if cmd == "echo" {
+            print_line(cmd_arg(s))?
+            continue
+        }
+        if cmd == "exit" {
+            print_line("bye")?
+            break
+        }
+        print_line("unknown command: ${cmd} (try help)")?
     }
 }

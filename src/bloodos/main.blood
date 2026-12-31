@@ -29,7 +29,79 @@ fn print_line(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("\n")?
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+// result: 0=ok, 1=error/unknown, 2=exit
+fn dispatch(line: str) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let cmd = cmd_name(line)
+    if cmd.is_empty() { return 0 }
+    if cmd == "help" {
+        print_line("commands: help ver echo run exit")?
+        return 0
+    }
+    if cmd == "ver" {
+        print_line("Blood-OS 0.1.0-generic (linux, Blood)")?
+        return 0
+    }
+    if cmd == "echo" {
+        print_line(cmd_arg(line))?
+        return 0
+    }
+    if cmd == "exit" {
+        return 2
+    }
+    if cmd == "run" {
+        return 1
+    }
+    print_line("unknown command: ${cmd} (try help)")?
+    1
+}
+
+fn run_file(path: str, depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if depth > 8 {
+        print_line("error: run: too deep")?
+        return 1
+    }
+    let text = std.sys.Fs.read_text(path)?
+    let lines = text.split("\n")
+    let i: u64 = 0
+    loop {
+        if i >= lines.len() { break }
+        let raw = lines[i]
+        let line = trim_line(raw)
+        let n = i + 1
+        if !line.is_empty() {
+            std.sys.Stdio.write_out("run: ${path}: ${std.text.show(n)}: ${line}\n")?
+            let cmd = cmd_name(line)
+            if cmd == "exit" {
+                print_line("run: stopped at line ${std.text.show(n)} (exit)")?
+                return 0
+            }
+            if cmd == "run" {
+                let arg = cmd_arg(line)
+                if arg.is_empty() {
+                    print_line("error: ${path}: line ${std.text.show(n)}: run needs a path")?
+                    return 1
+                }
+                let rc = run_file(arg, depth + 1)?
+                if rc != 0 { return rc }
+                i = i + 1
+                continue
+            }
+            let r = dispatch(line)?
+            if r == 2 {
+                print_line("run: stopped at line ${std.text.show(n)} (exit)")?
+                return 0
+            }
+            if r == 1 {
+                print_line("error: ${path}: line ${std.text.show(n)}: command failed")?
+                return 1
+            }
+        }
+        i = i + 1
+    }
+    0
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     std.sys.Stdio.write_out("Blood-OS 0.1 (generic)\n")?
     std.sys.Stdio.write_out("Type 'help' for commands.\n")?
     let buf = std.bytes.Bytes.new()
@@ -86,22 +158,19 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
         line = std.bytes.Bytes.new()
         let cmd = cmd_name(s)
         if cmd.is_empty() { continue }
-        if cmd == "help" {
-            print_line("commands: help ver echo exit")?
-            continue
-        }
-        if cmd == "ver" {
-            print_line("Blood-OS 0.1.0-generic (linux, Blood)")?
-            continue
-        }
-        if cmd == "echo" {
-            print_line(cmd_arg(s))?
-            continue
-        }
         if cmd == "exit" {
             print_line("bye")?
             break
         }
-        print_line("unknown command: ${cmd} (try help)")?
+        if cmd == "run" {
+            let arg = cmd_arg(s)
+            if arg.is_empty() {
+                print_line("usage: run <path>")?
+            } else {
+                let _ = run_file(arg, 0)?
+            }
+            continue
+        }
+        let _ = dispatch(s)?
     }
 }

@@ -224,8 +224,8 @@ fn hex_byte(v: u64) -> str {
 // Paint a vertical blood-red gradient on the Linux console by programming its
 // 12 spare palette slots (1..6, 9..14) and erasing each row to the line end.
 // Palette slots 0,7,8,15 stay untouched so the REPL prompt remains readable.
-fn draw_screen(mut buf: std.bytes.Bytes, mut line: std.bytes.Bytes) -> u64 needs { std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
-    let _ = try { std.sys.Process.run(std.sys.command("setterm -cursor off"))? } catch { _ => { print_line("error: screen: cannot hide cursor")?; return 1 } }
+fn draw_screen(mut buf: std.bytes.Bytes, mut line: std.bytes.Bytes) -> u64 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Stdio.write_out(std.bytes.of_str("\x1B[?25l"))?
 
     // Program 12 red shades: slots 1..6 and 9..14 (0x1..0x6, 0x9..0xE).
     let slots = "1234569ABCDEF"
@@ -252,8 +252,7 @@ fn draw_screen(mut buf: std.bytes.Bytes, mut line: std.bytes.Bytes) -> u64 needs
     }
 
     let _ = read_line(mut buf, mut line)?
-    std.sys.Stdio.write_out(std.bytes.of_str("\x1B[0m\x1B]R\x1B[2J\x1B[H"))?
-    let _ = try { std.sys.Process.run(std.sys.command("setterm -cursor on"))? } catch { _ => { return 0 } }
+    std.sys.Stdio.write_out(std.bytes.of_str("\x1B[0m\x1B]R\x1B[2J\x1B[H\x1B[?25h"))?
     0
 }
 
@@ -329,7 +328,7 @@ fn is_block_open(line: str) -> bool {
     false
 }
 
-fn eval_if(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+fn eval_if(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let rest = after_word(line, "if")
     let r = eval_cond(rest, "if", true)?
     if r == 2 { return 1 }
@@ -342,7 +341,7 @@ fn eval_if(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_
     dispatch(body, mut vars, mut subs, mut sub_lines, depth, path, n, in_script, fn_depth)?
 }
 
-fn eval_call(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+fn eval_call(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     if !in_script {
         print_line("error: call: only in scripts")?
         return 1
@@ -413,7 +412,7 @@ fn eval_call(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut su
 }
 
 // result: 0=ok, 1=error/unknown, 2=exit, 3=return from fn
-fn dispatch(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+fn dispatch(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let cmd = cmd_name(line)
     if cmd.is_empty() || cmd.starts_with("#") { return 0 }
     if cmd == "help" {
@@ -512,7 +511,7 @@ fn dispatch(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub
     1
 }
 
-fn do_run(arg: str, new_depth: u64, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+fn do_run(arg: str, new_depth: u64, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let arg2 = expand_vars(arg, vars)
     if arg2.is_empty() {
         print_line("usage: run <path> [args…]")?
@@ -528,7 +527,7 @@ fn do_run(arg: str, new_depth: u64, mut vars: Map<str, str>, mut subs: Map<str, 
     rc
 }
 
-fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     if depth > 8 {
         print_line("error: run: too deep")?
         return 1
@@ -760,7 +759,7 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, s
     0
 }
 
-pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+pub fn main() needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     std.sys.Stdio.write_out("Blood-OS 0.1 (generic)\n")?
     std.sys.Stdio.write_out("Type 'help' for commands.\n")?
     let vars = Map.new<str, str>()

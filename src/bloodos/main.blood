@@ -229,13 +229,13 @@ fn draw_screen(mut buf: std.bytes.Bytes, mut line: std.bytes.Bytes) -> u64 needs
 
     // Program 12 red shades: slots 1..6 and 9..14 (0x1..0x6, 0x9..0xE).
     let slots = "1234569ABCDEF"
-    let sd = std.bytes.of_str(slots)
     let i: u64 = 0
     loop {
         if i >= 12 { break }
         let r = (0x4A * (11 - i) + 0xFF * i) / 11
         let g = (0x1E * i) / 11
-        let seq = "\x1B]P${sd[i]}${hex_byte(r)}${hex_byte(g)}${hex_byte(g)}"
+        let slot = slots[i..i + 1].clone()
+        let seq = "\x1B]P${slot}${hex_byte(r)}${hex_byte(g)}${hex_byte(g)}"
         std.sys.Stdio.write_out(std.bytes.of_str(seq))?
         i = i + 1
     }

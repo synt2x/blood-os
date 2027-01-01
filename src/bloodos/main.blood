@@ -228,7 +228,7 @@ fn draw_screen(mut buf: std.bytes.Bytes, mut line: std.bytes.Bytes) -> u64 needs
     std.sys.Stdio.write_out(std.bytes.of_str("\x1B[?25l"))?
 
     // Program 12 red shades: slots 1..6 and 9..14 (0x1..0x6, 0x9..0xE).
-    let slots = "1234569ABCDEF"
+    let slots = "1234569abcdef"
     let i: u64 = 0
     loop {
         if i >= 12 { break }

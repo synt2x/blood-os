@@ -124,7 +124,7 @@ fn dispatch(line: str, mut vars: Map<str, str>) -> u64 needs { std.sys.Stdio, st
     let cmd = cmd_name(line)
     if cmd.is_empty() || cmd.starts_with("#") { return 0 }
     if cmd == "help" {
-        print_line("commands: help ver echo set add sub if run exit")?
+        print_line("commands: help ver echo set add sub if while run exit")?
         return 0
     }
     if cmd == "ver" {
@@ -177,6 +177,14 @@ fn dispatch(line: str, mut vars: Map<str, str>) -> u64 needs { std.sys.Stdio, st
     if cmd == "run" {
         return 1
     }
+    if cmd == "while" {
+        print_line("error: while: only in scripts")?
+        return 1
+    }
+    if cmd == "end" {
+        print_line("error: end: no open while")?
+        return 1
+    }
     print_line("unknown command: ${cmd} (try help)")?
     1
 }
@@ -212,6 +220,112 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>) -> u64 needs { std.s
                 if rc != 0 { return rc }
                 i = i + 1
                 continue
+            }
+            if cmd == "while" {
+                let expanded_line = expand_vars(line, vars)
+                let rest = after_word(expanded_line, "while")
+                if rest.is_empty() {
+                    print_line("usage: while <lhs> ==|!= <rhs>")?
+                    return 1
+                }
+                let sp1 = rest.find(" ") ?? rest.len()
+                if sp1 >= rest.len() {
+                    print_line("error: while: expected == or !=")?
+                    return 1
+                }
+                let lhs = rest[0..sp1].clone()
+                let rest2 = trim_line(rest[sp1 + 1..rest.len()].clone())
+                let sp2 = rest2.find(" ") ?? rest2.len()
+                if sp2 >= rest2.len() {
+                    print_line("error: while: expected == or !=")?
+                    return 1
+                }
+                let op = rest2[0..sp2].clone()
+                if op != "==" && op != "!=" {
+                    print_line("error: while: expected == or !=")?
+                    return 1
+                }
+                let rest3 = trim_line(rest2[sp2 + 1..rest2.len()].clone())
+                if rest3.is_empty() {
+                    print_line("usage: while <lhs> ==|!= <rhs>")?
+                    return 1
+                }
+                let rhs = rest3
+
+                // Find matching end (nesting-aware).
+                let wdepth: u64 = 1
+                let end_idx: u64 = i + 1
+                loop {
+                    if end_idx >= lines.len() {
+                        print_line("error: while: missing end")?
+                        return 1
+                    }
+                    let bline = trim_line(lines[end_idx])
+                    let bc = cmd_name(bline)
+                    if bc == "while" { wdepth = wdepth + 1 }
+                    if bc == "end" {
+                        wdepth = wdepth - 1
+                        if wdepth == 0 { break }
+                    }
+                    end_idx = end_idx + 1
+                }
+
+                // Execute loop with iteration cap.
+                let cap: u64 = 10000
+                let iter: u64 = 0
+                loop {
+                    if iter >= cap {
+                        print_line("error: while: iteration limit exceeded")?
+                        return 1
+                    }
+                    let cond = if op == "==" { lhs == rhs } else { lhs != rhs }
+                    if !cond { break }
+                    let k: u64 = i + 1
+                    loop {
+                        if k >= end_idx { break }
+                        let bline = trim_line(lines[k])
+                        if !bline.is_empty() && !bline.starts_with("#") {
+                            let bn = k + 1
+                            std.sys.Stdio.write_out("run: ${path}: ${std.text.show(bn)}: ${bline}\n")?
+                            let bcmd = cmd_name(bline)
+                            if bcmd == "exit" {
+                                print_line("run: stopped at line ${std.text.show(bn)} (exit)")?
+                                return 0
+                            }
+                            if bcmd == "run" {
+                                let barg = cmd_arg(bline)
+                                let barg2 = expand_vars(barg, vars)
+                                if barg2.is_empty() {
+                                    print_line("error: ${path}: line ${std.text.show(bn)}: run needs a path")?
+                                    return 1
+                                }
+                                let rc = run_file(barg2, depth + 1, mut vars)?
+                                if rc != 0 { return rc }
+                            } else if bcmd == "end" {
+                                // unreachable: end_idx is the matching end
+                            } else {
+                                let expanded = expand_vars(bline, vars)
+                                let r = dispatch(expanded, mut vars)?
+                                if r == 2 {
+                                    print_line("run: stopped at line ${std.text.show(bn)} (exit)")?
+                                    return 0
+                                }
+                                if r == 1 {
+                                    print_line("error: ${path}: line ${std.text.show(bn)}: command failed")?
+                                    return 1
+                                }
+                            }
+                        }
+                        k = k + 1
+                    }
+                    iter = iter + 1
+                }
+                i = end_idx + 1
+                continue
+            }
+            if cmd == "end" {
+                print_line("error: end: no open while")?
+                return 1
             }
             let expanded = expand_vars(line, vars)
             let r = dispatch(expanded, mut vars)?

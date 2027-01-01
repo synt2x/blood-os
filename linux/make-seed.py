@@ -131,6 +131,24 @@ write_files:
       sub count 10
       echo $count
       echo end
+  - path: /opt/bloodos/examples/while.blood
+    permissions: '0644'
+    content: |
+      # while loop with counter
+      set i 0
+      while $i != 3
+      echo tick $i
+      add i 1
+      end
+      echo done $i
+  - path: /opt/bloodos/examples/spin.blood
+    permissions: '0644'
+    content: |
+      # infinite loop guard
+      set i 0
+      while $i != 3
+      end
+      echo unreachable
 {runcmd}
 """
 meta_data = f"instance-id: {INSTANCE_ID}\nlocal-hostname: blood-os\n"

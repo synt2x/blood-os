@@ -210,6 +210,53 @@ write_files:
       sub i 1
       end
       echo done $i
+  - path: /opt/bloodos/examples/desk.blood
+    permissions: '0644'
+    content: |
+      # Blood-OS launcher
+      set run 1
+      while $run == 1
+      cls
+      at 2 30
+      bg 1
+      color 9
+      echo BLOOD-OS
+      bg 0
+      at 4 10
+      echo 1) demo   2) cmp   3) while   4) fn
+      at 5 10
+      echo 5) exit
+      at 23 1
+      echo choice:
+      at 23 9
+      input choice
+      if $choice == 1
+      cls
+      run /opt/bloodos/examples/demo.blood
+      end
+      if $choice == 2
+      cls
+      run /opt/bloodos/examples/cmp.blood
+      end
+      if $choice == 3
+      cls
+      run /opt/bloodos/examples/while.blood
+      end
+      if $choice == 4
+      cls
+      run /opt/bloodos/examples/fn.blood
+      end
+      if $choice == 5
+      cls
+      exit
+      end
+      end
+  - path: /opt/bloodos/examples/rec-run.blood
+    permissions: '0644'
+    content: |
+      # run depth guard
+      run /opt/bloodos/examples/rec-run.blood
+      echo unreachable
 {runcmd}
 """
 meta_data = f"instance-id: {INSTANCE_ID}\nlocal-hostname: blood-os\n"

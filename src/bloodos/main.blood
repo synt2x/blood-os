@@ -78,6 +78,29 @@ fn print_line(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("\n")?
 }
 
+fn valid_name(name: str) -> bool {
+    if name.is_empty() { return false }
+    let b = std.bytes.of_str(name)[0]
+    !(b >= 48 && b <= 57)
+}
+
+// Shared console escape primitives: single source of truth for screen and dispatch.
+fn emit_at(row: u64, col: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str("\x1B[${std.text.show(row)};${std.text.show(col)}H"))?
+}
+
+fn emit_fg(slot: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str("\x1B[3${std.text.show(slot)}m"))?
+}
+
+fn emit_bg(slot: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str("\x1B[4${std.text.show(slot)}m"))?
+}
+
+fn emit_cls() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str("\x1B[0m\x1B]R\x1B[2J\x1B[H"))?
+}
+
 // Reads one line from stdin byte-by-byte into `line`, keeping buffered bytes in `buf`.
 // result: 1=line ready, 0=EOF with no partial line
 fn read_line(mut buf: std.bytes.Bytes, mut line: std.bytes.Bytes) -> u64 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
@@ -224,7 +247,7 @@ fn hex_byte(v: u64) -> str {
 // Paint a vertical blood-red gradient on the Linux console by programming
 // palette slots 1..8 and erasing each row to the line end. Palette is reset
 // with ESC]R after Enter so the REPL prompt is unaffected.
-fn draw_screen(mut buf: std.bytes.Bytes, mut line: std.bytes.Bytes) -> u64 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+fn draw_screen(mut rbuf: std.bytes.Bytes) -> u64 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     std.sys.Stdio.write_out(std.bytes.of_str("\x1B[?25l"))?
 
     // Program 8 red shades in slots 1..8.
@@ -245,14 +268,16 @@ fn draw_screen(mut buf: std.bytes.Bytes, mut line: std.bytes.Bytes) -> u64 needs
     loop {
         if y >= 25 { break }
         let idx = (y * 7) / 24
-        let bg = 41 + idx
-        let seq = "\x1B[${std.text.show(y + 1)};1H\x1B[${std.text.show(bg)}m\x1B[K"
-        std.sys.Stdio.write_out(std.bytes.of_str(seq))?
+        emit_at(y + 1, 1)?
+        emit_bg(1 + idx)?
+        std.sys.Stdio.write_out(std.bytes.of_str("\x1B[K"))?
         y = y + 1
     }
 
-    let _ = read_line(mut buf, mut line)?
-    std.sys.Stdio.write_out(std.bytes.of_str("\x1B[0m\x1B]R\x1B[2J\x1B[H\x1B[?25h"))?
+    let rline = std.bytes.Bytes.new()
+    let _ = read_line(mut rbuf, mut rline)?
+    emit_cls()?
+    std.sys.Stdio.write_out(std.bytes.of_str("\x1B[?25h"))?
     0
 }
 
@@ -328,7 +353,7 @@ fn is_block_open(line: str) -> bool {
     false
 }
 
-fn eval_if(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn eval_if(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, mut rbuf: std.bytes.Bytes, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let rest = after_word(line, "if")
     let r = eval_cond(rest, "if", true)?
     if r == 2 { return 1 }
@@ -338,10 +363,10 @@ fn eval_if(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_
         print_line("usage: if <lhs> ==|!=|<|> <rhs> <command>")?
         return 1
     }
-    dispatch(body, mut vars, mut subs, mut sub_lines, depth, path, n, in_script, fn_depth)?
+    dispatch(body, mut vars, mut subs, mut sub_lines, mut rbuf, depth, path, n, in_script, fn_depth)?
 }
 
-fn eval_call(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn eval_call(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, mut rbuf: std.bytes.Bytes, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     if !in_script {
         print_line("error: call: only in scripts")?
         return 1
@@ -392,7 +417,7 @@ fn eval_call(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut su
                         // structural lines are not expected inside fn bodies
                     } else {
                         let expanded = expand_vars(bline, vars)
-                        let r = dispatch(expanded, mut vars, mut subs, mut sub_lines, depth + 1, path, bn, true, fn_depth + 1)?
+                        let r = dispatch(expanded, mut vars, mut subs, mut sub_lines, mut rbuf, depth + 1, path, bn, true, fn_depth + 1)?
                         if r == 3 {
                             rc = 0
                             break
@@ -412,11 +437,11 @@ fn eval_call(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut su
 }
 
 // result: 0=ok, 1=error/unknown, 2=exit, 3=return from fn
-fn dispatch(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn dispatch(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, mut rbuf: std.bytes.Bytes, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let cmd = cmd_name(line)
     if cmd.is_empty() || cmd.starts_with("#") { return 0 }
     if cmd == "help" {
-        print_line("commands: help ver echo set add sub if while fn call return screen run exit")?
+        print_line("commands: help ver echo set input cls at color bg screen add sub if while fn call return run exit")?
         return 0
     }
     if cmd == "ver" {
@@ -431,13 +456,68 @@ fn dispatch(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub
             return 1
         }
         let name = arg[0..sp].clone()
-        let first_byte = std.bytes.of_str(name)[0]
-        if first_byte >= 48 && first_byte <= 57 {
+        if !valid_name(name) {
             print_line("error: set: invalid name")?
             return 1
         }
         let value = arg[sp + 1..arg.len()].clone()
         vars.insert(name, value)
+        return 0
+    }
+    if cmd == "input" {
+        let name = cmd_arg(line)
+        if name.is_empty() {
+            print_line("usage: input <name>")?
+            return 1
+        }
+        if !valid_name(name) {
+            print_line("error: input: invalid name")?
+            return 1
+        }
+        let rline = std.bytes.Bytes.new()
+        let got = read_line(mut rbuf, mut rline)?
+        if got == 0 {
+            print_line("error: input: no input")?
+            return 1
+        }
+        let val = rline.to_str()?
+        vars.insert(name, val)
+        return 0
+    }
+    if cmd == "cls" {
+        emit_cls()?
+        return 0
+    }
+    if cmd == "at" {
+        let arg = cmd_arg(line)
+        let sp = arg.find(" ") ?? arg.len()
+        if arg.is_empty() || sp >= arg.len() {
+            print_line("usage: at <row> <col>")?
+            return 1
+        }
+        let row_s = arg[0..sp].clone()
+        let col_s = trim_line(arg[sp + 1..arg.len()].clone())
+        if col_s.is_empty() {
+            print_line("usage: at <row> <col>")?
+            return 1
+        }
+        let row = try { std.num.parse_u64(row_s.trim())? } catch { _ => { print_line("error: at: not a number: ${row_s}")?; return 1 } }
+        let col = try { std.num.parse_u64(col_s.trim())? } catch { _ => { print_line("error: at: not a number: ${col_s}")?; return 1 } }
+        emit_at(row, col)?
+        return 0
+    }
+    if cmd == "color" || cmd == "bg" {
+        let arg = cmd_arg(line)
+        if arg.is_empty() {
+            print_line("usage: ${cmd} <slot>")?
+            return 1
+        }
+        let slot = try { std.num.parse_u64(arg.trim())? } catch { _ => { print_line("error: ${cmd}: bad slot: ${arg}")?; return 1 } }
+        if slot > 15 {
+            print_line("error: ${cmd}: bad slot: ${arg}")?
+            return 1
+        }
+        if cmd == "color" { emit_fg(slot)? } else { emit_bg(slot)? }
         return 0
     }
     if cmd == "add" || cmd == "sub" {
@@ -466,15 +546,13 @@ fn dispatch(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub
         return 0
     }
     if cmd == "if" {
-        return eval_if(line, mut vars, mut subs, mut sub_lines, depth, path, n, in_script, fn_depth)?
+        return eval_if(line, mut vars, mut subs, mut sub_lines, mut rbuf, depth, path, n, in_script, fn_depth)?
     }
     if cmd == "call" {
-        return eval_call(line, mut vars, mut subs, mut sub_lines, depth, path, n, in_script, fn_depth)?
+        return eval_call(line, mut vars, mut subs, mut sub_lines, mut rbuf, depth, path, n, in_script, fn_depth)?
     }
     if cmd == "screen" {
-        let rbuf = std.bytes.Bytes.new()
-        let rline = std.bytes.Bytes.new()
-        return draw_screen(mut rbuf, mut rline)?
+        return draw_screen(mut rbuf)?
     }
     if cmd == "exit" {
         return 2
@@ -485,7 +563,7 @@ fn dispatch(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub
         return 1
     }
     if cmd == "run" {
-        return 1
+        return do_run(cmd_arg(line), depth + 1, mut vars, mut subs, mut sub_lines, mut rbuf)?
     }
     if cmd == "fn" {
         if !in_script {
@@ -511,7 +589,7 @@ fn dispatch(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub
     1
 }
 
-fn do_run(arg: str, new_depth: u64, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn do_run(arg: str, new_depth: u64, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, mut rbuf: std.bytes.Bytes) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let arg2 = expand_vars(arg, vars)
     if arg2.is_empty() {
         print_line("usage: run <path> [args…]")?
@@ -522,12 +600,12 @@ fn do_run(arg: str, new_depth: u64, mut vars: Map<str, str>, mut subs: Map<str, 
     let run_args = if sp >= arg2.len() { "" } else { trim_line(arg2[sp + 1..arg2.len()].clone()) }
     save_args(mut vars, new_depth)
     set_args(mut vars, run_args)
-    let rc = run_file(file, new_depth, mut vars, mut subs, mut sub_lines)?
+    let rc = run_file(file, new_depth, mut vars, mut subs, mut sub_lines, mut rbuf)?
     restore_args(mut vars, new_depth)
     rc
 }
 
-fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, mut rbuf: std.bytes.Bytes) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     if depth > 8 {
         print_line("error: run: too deep")?
         return 1
@@ -548,16 +626,14 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, s
                 print_line("run: stopped at line ${nstr} (exit)")?
                 return 0
             }
-            if cmd == "run" {
-                let rc = do_run(cmd_arg(line), depth + 1, mut vars, mut subs, mut sub_lines)?
-                i = i + 1
-                if rc != 0 { return rc }
-                continue
-            }
             if cmd == "fn" {
                 let rest = cmd_arg(line)
                 if rest.is_empty() {
                     print_line("usage: fn <name>")?
+                    return 1
+                }
+                if !valid_name(rest) {
+                    print_line("error: fn: invalid name")?
                     return 1
                 }
                 // Scan ahead to matching end (nesting-aware: fn and while count).
@@ -637,13 +713,13 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, s
                                 return 0
                             }
                             if bcmd == "run" {
-                                let rc = do_run(cmd_arg(bline), depth + 1, mut vars, mut subs, mut sub_lines)?
+                                let rc = do_run(cmd_arg(bline), depth + 1, mut vars, mut subs, mut sub_lines, mut rbuf)?
                                 if rc != 0 { return rc }
                             } else if bcmd == "end" {
                                 // unreachable
                             } else {
                                 let expanded = expand_vars(bline, vars)
-                                let br = dispatch(expanded, mut vars, mut subs, mut sub_lines, depth + 1, path, bnstr, true, 0)?
+                                let br = dispatch(expanded, mut vars, mut subs, mut sub_lines, mut rbuf, depth + 1, path, bnstr, true, 0)?
                                 if br == 2 {
                                     print_line("run: stopped at line ${bnstr} (exit)")?
                                     return 0
@@ -714,14 +790,64 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, s
                                 print_line("run: stopped at line ${bnstr} (exit)")?
                                 return 0
                             }
-                            if bcmd == "run" {
-                                let rc = do_run(cmd_arg(bline), depth + 1, mut vars, mut subs, mut sub_lines)?
-                                if rc != 0 { return rc }
+                            if bcmd == "if" && is_block_open(bline) {
+                                let bexp = expand_vars(bline, vars)
+                                let br = eval_cond(after_word(bexp, "if"), "if", false)?
+                                if br == 2 {
+                                    print_line("error: ${path}: line ${bnstr}: command failed")?
+                                    return 1
+                                }
+                                let idepth: u64 = 1
+                                let iend: u64 = k + 1
+                                loop {
+                                    if iend >= end_idx {
+                                        print_line("error: if: missing end")?
+                                        return 1
+                                    }
+                                    let il = trim_line(lines[iend])
+                                    if is_block_open(il) { idepth = idepth + 1 }
+                                    if cmd_name(il) == "end" {
+                                        idepth = idepth - 1
+                                        if idepth == 0 { break }
+                                    }
+                                    iend = iend + 1
+                                }
+                                if br == 1 {
+                                    let j: u64 = k + 1
+                                    loop {
+                                        if j >= iend { break }
+                                        let jl = trim_line(lines[j])
+                                        if !jl.is_empty() && !jl.starts_with("#") {
+                                            let jn = j + 1
+                                            let jnstr = std.text.show(jn)
+                                            std.sys.Stdio.write_out("run: ${path}: ${jnstr}: ${jl}\n")?
+                                            let jcmd = cmd_name(jl)
+                                            if jcmd == "exit" {
+                                                print_line("run: stopped at line ${jnstr} (exit)")?
+                                                return 0
+                                            }
+                                            if jcmd != "end" && !is_block_open(jl) {
+                                                let jexp = expand_vars(jl, vars)
+                                                let jr = dispatch(jexp, mut vars, mut subs, mut sub_lines, mut rbuf, depth + 2, path, jnstr, true, 0)?
+                                                if jr == 2 {
+                                                    print_line("run: stopped at line ${jnstr} (exit)")?
+                                                    return 0
+                                                }
+                                                if jr == 1 {
+                                                    print_line("error: ${path}: line ${jnstr}: command failed")?
+                                                    return 1
+                                                }
+                                            }
+                                        }
+                                        j = j + 1
+                                    }
+                                }
+                                k = iend
                             } else if bcmd == "end" {
                                 // unreachable: end_idx is the matching end
                             } else {
                                 let expanded = expand_vars(bline, vars)
-                                let r = dispatch(expanded, mut vars, mut subs, mut sub_lines, depth + 1, path, bnstr, true, 0)?
+                                let r = dispatch(expanded, mut vars, mut subs, mut sub_lines, mut rbuf, depth + 1, path, bnstr, true, 0)?
                                 if r == 2 {
                                     print_line("run: stopped at line ${bnstr} (exit)")?
                                     return 0
@@ -744,7 +870,7 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, s
                 return 1
             }
             let expanded = expand_vars(line, vars)
-            let r = dispatch(expanded, mut vars, mut subs, mut sub_lines, depth, path, nstr, true, 0)?
+            let r = dispatch(expanded, mut vars, mut subs, mut sub_lines, mut rbuf, depth, path, nstr, true, 0)?
             if r == 2 {
                 print_line("run: stopped at line ${nstr} (exit)")?
                 return 0
@@ -784,11 +910,7 @@ pub fn main() needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.M
             print_line("bye")?
             break
         }
-        if cmd == "run" {
-            let _ = do_run(cmd_arg(line2), 1, mut vars, mut subs, mut sub_lines)?
-            continue
-        }
         let expanded = expand_vars(line2, vars)
-        let _ = dispatch(expanded, mut vars, mut subs, mut sub_lines, 0, "<repl>", "0", false, 0)?
+        let _ = dispatch(expanded, mut vars, mut subs, mut sub_lines, mut buf, 0, "<repl>", "0", false, 0)?
     }
 }

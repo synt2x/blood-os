@@ -67,6 +67,49 @@ write_files:
     permissions: '0644'
     content: |
 {yml(pkg_blood)}
+  - path: /opt/bloodos/examples/hello.blood
+    permissions: '0644'
+    content: |
+      help
+      echo hello-from-script
+      ver
+  - path: /opt/bloodos/examples/broken.blood
+    permissions: '0644'
+    content: |
+      echo before-error
+      blah
+      echo after-error
+  - path: /opt/bloodos/examples/vars.blood
+    permissions: '0644'
+    content: |
+      # variables: set, overwrite, unknown literal
+      set greeting hello blood
+      echo $greeting
+      set greeting hi again
+      echo $greeting
+      echo $missing
+      echo after-error
+  - path: /opt/bloodos/examples/comments.blood
+    permissions: '0644'
+    content: |
+      # full line comment
+
+      set greeting hello blood
+      echo $greeting
+      # echo hidden
+      echo visible
+  - path: /opt/bloodos/examples/hello.blood
+    permissions: '0644'
+    content: |
+      help
+      echo hello-from-script
+      ver
+  - path: /opt/bloodos/examples/broken.blood
+    permissions: '0644'
+    content: |
+      echo before-error
+      blah
+      echo after-error
 {runcmd}
 """
 meta_data = f"instance-id: {INSTANCE_ID}\nlocal-hostname: blood-os\n"

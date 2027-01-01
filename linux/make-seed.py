@@ -30,7 +30,6 @@ runcmd = r"""runcmd:
     mount -o ro /dev/sr0 /mnt/seed 2>/dev/null || mount -o ro /dev/sr1 /mnt/seed 2>/dev/null || mount -o ro /dev/cdrom /mnt/seed
     echo '__SHA__  /mnt/seed/bloodos-linux' | sha256sum -c -
     install -m 755 /mnt/seed/bloodos-linux /usr/local/bin/bloodos
-    usermod -aG video blood || true
     umount /mnt/seed || true
     mkdir -p /etc/systemd/system/getty@tty1.service.d
     printf '[Service]\nExecStart=\nExecStart=-/sbin/agetty --autologin blood --noclear %%I $TERM\n' > /etc/systemd/system/getty@tty1.service.d/autologin.conf

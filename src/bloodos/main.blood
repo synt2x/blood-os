@@ -212,94 +212,47 @@ fn set_args(mut vars: Map<str, str>, args: str) {
     vars.insert("__arg_count", std.text.show(count))
 }
 
-fn field_of(s: str, key: str) -> Option<str> {
-    let prefix = "${key}:"
-    let parts = s.split(" ")
-    let i: u64 = 0
-    loop {
-        if i >= parts.len() { break }
-        let p = trim_line(parts[i])
-        if p.starts_with(prefix) {
-            return .Some(p[prefix.len()..p.len()].clone())
-        }
-        i = i + 1
-    }
-    .None
+fn hex_byte(v: u64) -> str {
+    let digits = "0123456789ABCDEF"
+    let d = std.bytes.of_str(digits)
+    let b = std.bytes.Bytes.new()
+    b.push_byte(d[(v >> 4) & 15])
+    b.push_byte(d[v & 15])
+    b.to_str() ?? "00"
 }
 
-fn bit_field(s: str, key: str) -> Option<u64> {
-    match field_of(s, key) {
-        .Some(v) => try { .Some(std.num.parse_u64(v)?) } catch { _ => .None },
-        .None => .None
-    }
-}
-
-// Paint a vertical blood-red gradient directly onto /dev/fb0, hold until Enter.
-// result: 0=ok, 1=error (message already printed)
-fn draw_screen(mut buf: std.bytes.Bytes, mut line: std.bytes.Bytes) -> u64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
-    let vs = try { std.sys.Fs.read_text("/sys/class/graphics/fb0/virtual_size")? } catch { _ => { print_line("error: screen: cannot open framebuffer")?; return 1 } }
-    let bpp_s = try { std.sys.Fs.read_text("/sys/class/graphics/fb0/bits_per_pixel")? } catch { _ => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
-    let rs = try { std.sys.Fs.read_text("/sys/class/graphics/fb0/red")? } catch { _ => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
-    let gs = try { std.sys.Fs.read_text("/sys/class/graphics/fb0/green")? } catch { _ => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
-    let bs = try { std.sys.Fs.read_text("/sys/class/graphics/fb0/blue")? } catch { _ => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
-
-    let dims = trim_line(vs).split("x")
-    if dims.len() != 2 {
-        print_line("error: screen: bad framebuffer geometry")?
-        return 1
-    }
-    let w = try { std.num.parse_u64(trim_line(dims[0]))? } catch { _ => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
-    let h = try { std.num.parse_u64(trim_line(dims[1]))? } catch { _ => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
-    let bpp = try { std.num.parse_u64(trim_line(bpp_s))? } catch { _ => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
-    if bpp != 16 && bpp != 32 {
-        print_line("error: screen: unsupported bpp: ${trim_line(bpp_s)}")?
-        return 1
-    }
-    let roff = match bit_field(rs, "offset") { .Some(v) => v, .None => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
-    let goff = match bit_field(gs, "offset") { .Some(v) => v, .None => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
-    let boff = match bit_field(bs, "offset") { .Some(v) => v, .None => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
-    let rlen = match bit_field(rs, "length") { .Some(v) => v, .None => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
-    let glen = match bit_field(gs, "length") { .Some(v) => v, .None => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
-    let blen = match bit_field(bs, "length") { .Some(v) => v, .None => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
-    if rlen > 8 || glen > 8 || blen > 8 || w == 0 || h == 0 {
-        print_line("error: screen: bad framebuffer geometry")?
-        return 1
-    }
-
+// Paint a vertical blood-red gradient on the Linux console by programming its
+// 12 spare palette slots (1..6, 9..14) and erasing each row to the line end.
+// Palette slots 0,7,8,15 stay untouched so the REPL prompt remains readable.
+fn draw_screen(mut buf: std.bytes.Bytes, mut line: std.bytes.Bytes) -> u64 needs { std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let _ = try { std.sys.Process.run(std.sys.command("setterm -cursor off"))? } catch { _ => { print_line("error: screen: cannot hide cursor")?; return 1 } }
 
-    let rmax: u64 = if rlen >= 8 { 255 } else { (1 << rlen) - 1 }
-    let gmax: u64 = if glen >= 8 { 255 } else { (1 << glen) - 1 }
-    let bmax: u64 = if blen >= 8 { 255 } else { (1 << blen) - 1 }
-    let frame = std.bytes.Bytes.new()
+    // Program 12 red shades: slots 1..6 and 9..14 (0x1..0x6, 0x9..0xE).
+    let slots = "1234569ABCDEF"
+    let sd = std.bytes.of_str(slots)
+    let i: u64 = 0
+    loop {
+        if i >= 12 { break }
+        let r = (0x4A * (11 - i) + 0xFF * i) / 11
+        let g = (0x1E * i) / 11
+        let seq = "\x1B]P${sd[i]}${hex_byte(r)}${hex_byte(g)}${hex_byte(g)}"
+        std.sys.Stdio.write_out(std.bytes.of_str(seq))?
+        i = i + 1
+    }
+
+    // 25 console rows, mapped onto the 12 shades.
     let y: u64 = 0
     loop {
-        if y >= h { break }
-        let t: u64 = if h > 1 { (y * 255) / (h - 1) } else { 255 }
-        let r: u64 = (0x4A * (255 - t) + 0xFF * t) / 255
-        let g: u64 = (0x1E * t) / 255
-        let b: u64 = (0x1E * t) / 255
-        let rv = (r * rmax) / 255
-        let gv = (g * gmax) / 255
-        let bv = (b * bmax) / 255
-        let pixel: u64 = (rv << roff) | (gv << goff) | (bv << boff)
-        let px = std.bytes.Bytes.new()
-        if bpp == 32 {
-            px.push_u32_le(pixel.to_u32())
-        } else {
-            px.push_u16_le(pixel.to_u16())
-        }
-        let x: u64 = 0
-        loop {
-            if x >= w { break }
-            frame.push_bytes(px.view_of())
-            x = x + 1
-        }
+        if y >= 25 { break }
+        let idx = (y * 11) / 24
+        let bg = if idx < 6 { 41 + idx } else { 101 + (idx - 6) }
+        let seq = "\x1B[${std.text.show(y + 1)};1H\x1B[${std.text.show(bg)}m\x1B[K"
+        std.sys.Stdio.write_out(std.bytes.of_str(seq))?
         y = y + 1
     }
-    let _ = try { std.sys.Fs.write("/dev/fb0", frame.into_vec())? } catch { _ => { print_line("error: screen: cannot open framebuffer")?; return 1 } }
 
     let _ = read_line(mut buf, mut line)?
+    std.sys.Stdio.write_out(std.bytes.of_str("\x1B[0m\x1B]R\x1B[2J\x1B[H"))?
     let _ = try { std.sys.Process.run(std.sys.command("setterm -cursor on"))? } catch { _ => { return 0 } }
     0
 }

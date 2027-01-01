@@ -221,31 +221,31 @@ fn hex_byte(v: u64) -> str {
     b.to_str() ?? "00"
 }
 
-// Paint a vertical blood-red gradient on the Linux console by programming its
-// 12 spare palette slots (1..6, 9..14) and erasing each row to the line end.
-// Palette slots 0,7,8,15 stay untouched so the REPL prompt remains readable.
+// Paint a vertical blood-red gradient on the Linux console by programming
+// palette slots 1..8 and erasing each row to the line end. Palette is reset
+// with ESC]R after Enter so the REPL prompt is unaffected.
 fn draw_screen(mut buf: std.bytes.Bytes, mut line: std.bytes.Bytes) -> u64 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     std.sys.Stdio.write_out(std.bytes.of_str("\x1B[?25l"))?
 
-    // Program 12 red shades: slots 1..6 and 9..14 (0x1..0x6, 0x9..0xE).
-    let slots = "1234569abcdef"
+    // Program 8 red shades in slots 1..8.
+    let slots = "12345678"
     let i: u64 = 0
     loop {
-        if i >= 12 { break }
-        let r = (0x4A * (11 - i) + 0xFF * i) / 11
-        let g = (0x1E * i) / 11
+        if i >= 8 { break }
+        let r = (0x4A * (7 - i) + 0xFF * i) / 7
+        let g = (0x1E * i) / 7
         let slot = slots[i..i + 1].clone()
         let seq = "\x1B]P${slot}${hex_byte(r)}${hex_byte(g)}${hex_byte(g)}"
         std.sys.Stdio.write_out(std.bytes.of_str(seq))?
         i = i + 1
     }
 
-    // 25 console rows, mapped onto the 12 shades.
+    // 25 console rows, mapped monotonically onto the 8 shades.
     let y: u64 = 0
     loop {
         if y >= 25 { break }
-        let idx = (y * 11) / 24
-        let bg = if idx < 6 { 41 + idx } else { 101 + (idx - 6) }
+        let idx = (y * 7) / 24
+        let bg = 41 + idx
         let seq = "\x1B[${std.text.show(y + 1)};1H\x1B[${std.text.show(bg)}m\x1B[K"
         std.sys.Stdio.write_out(std.bytes.of_str(seq))?
         y = y + 1

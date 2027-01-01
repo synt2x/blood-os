@@ -163,46 +163,89 @@ fn set_args(mut vars: Map<str, str>, args: str) {
     vars.insert("__arg_count", std.text.show(count))
 }
 
-fn eval_if(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let rest = after_word(line, "if")
+// Single condition parser for `if` and `while`.
+// rest = text after keyword; want_body=true for one-line `if <lhs> <op> <rhs> <command>`.
+// result: 0=false, 1=true, 2=error (message already printed)
+fn eval_cond(rest: str, cmd: str, want_body: bool) -> u64 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     if rest.is_empty() {
-        print_line("usage: if <lhs> ==|!= <rhs> <command>")?
-        return 1
+        print_line("usage: ${cmd} <lhs> ==|!=|<|> <rhs>")?
+        return 2
     }
     let sp1 = rest.find(" ") ?? rest.len()
     if sp1 >= rest.len() {
-        print_line("usage: if <lhs> ==|!= <rhs> <command>")?
-        return 1
+        print_line("error: ${cmd}: expected comparison operator")?
+        return 2
     }
     let lhs = rest[0..sp1].clone()
     let rest2 = trim_line(rest[sp1 + 1..rest.len()].clone())
     let sp2 = rest2.find(" ") ?? rest2.len()
     if sp2 >= rest2.len() {
-        print_line("error: if: expected == or !=")?
-        return 1
+        print_line("error: ${cmd}: expected comparison operator")?
+        return 2
     }
     let op = rest2[0..sp2].clone()
-    if op != "==" && op != "!=" {
-        print_line("error: if: expected == or !=")?
-        return 1
+    if op != "==" && op != "!=" && op != "<" && op != ">" {
+        print_line("error: ${cmd}: expected comparison operator")?
+        return 2
     }
     let rest3 = trim_line(rest2[sp2 + 1..rest2.len()].clone())
+    let rhs = if want_body {
+        let sp3 = rest3.find(" ") ?? rest3.len()
+        if sp3 >= rest3.len() {
+            print_line("error: ${cmd}: expected comparison operator")?
+            return 2
+        }
+        rest3[0..sp3].clone()
+    } else {
+        if rest3.is_empty() {
+            print_line("error: ${cmd}: expected comparison operator")?
+            return 2
+        }
+        rest3
+    }
+    let cond = if op == "==" {
+        lhs == rhs
+    } else if op == "!=" {
+        lhs != rhs
+    } else {
+        let lv = try { std.num.parse_i64(lhs.trim())? } catch { _ => { print_line("error: ${cmd}: not a number: ${lhs}")?; return 2 } }
+        let rv = try { std.num.parse_i64(rhs.trim())? } catch { _ => { print_line("error: ${cmd}: not a number: ${rhs}")?; return 2 } }
+        if op == "<" { lv < rv } else { lv > rv }
+    }
+    if cond { 1 } else { 0 }
+}
+
+// Body of a one-line `if <lhs> <op> <rhs> <command>`, or "" for block form.
+fn cond_body(rest: str) -> str {
+    let sp1 = rest.find(" ") ?? rest.len()
+    if sp1 >= rest.len() { return "" }
+    let rest2 = trim_line(rest[sp1 + 1..rest.len()].clone())
+    let sp2 = rest2.find(" ") ?? rest2.len()
+    if sp2 >= rest2.len() { return "" }
+    let rest3 = trim_line(rest2[sp2 + 1..rest2.len()].clone())
     let sp3 = rest3.find(" ") ?? rest3.len()
-    if sp3 >= rest3.len() {
-        print_line("usage: if <lhs> ==|!= <rhs> <command>")?
-        return 1
-    }
-    let rhs = rest3[0..sp3].clone()
-    let body = trim_line(rest3[sp3 + 1..rest3.len()].clone())
+    if sp3 >= rest3.len() { return "" }
+    trim_line(rest3[sp3 + 1..rest3.len()].clone())
+}
+
+fn is_block_open(line: str) -> bool {
+    let cmd = cmd_name(line)
+    if cmd == "while" || cmd == "fn" { return true }
+    if cmd == "if" && cond_body(after_word(line, "if")).is_empty() { return true }
+    false
+}
+
+fn eval_if(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let rest = after_word(line, "if")
+    let r = eval_cond(rest, "if", true)?
+    if r == 2 { return 1 }
+    if r == 0 { return 0 }
+    let body = cond_body(rest)
     if body.is_empty() {
-        print_line("usage: if <lhs> ==|!= <rhs> <command>")?
+        print_line("usage: if <lhs> ==|!=|<|> <rhs> <command>")?
         return 1
     }
-    let cond = if op == "==" { lhs == rhs } else { lhs != rhs }
-    if cond {
-        return dispatch(body, mut vars, mut subs, mut sub_lines, depth, path, n, in_script, fn_depth)?
-    }
-    0
+    dispatch(body, mut vars, mut subs, mut sub_lines, depth, path, n, in_script, fn_depth)?
 }
 
 fn eval_call(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
@@ -359,7 +402,7 @@ fn dispatch(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub
             print_line("error: while: only in scripts")?
             return 1
         }
-        print_line("usage: while <lhs> ==|!= <rhs>")?
+        print_line("usage: while <lhs> ==|!=|<|> <rhs>")?
         return 1
     }
     if cmd == "end" {
@@ -428,10 +471,8 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, s
                         return 1
                     }
                     let bline = trim_line(lines[end_idx])
-                    let bc = cmd_name(bline)
-                    if bc == "fn" { fdepth = fdepth + 1 }
-                    if bc == "while" { fdepth = fdepth + 1 }
-                    if bc == "end" {
+                    if is_block_open(bline) { fdepth = fdepth + 1 }
+                    if cmd_name(bline) == "end" {
                         fdepth = fdepth - 1
                         if fdepth == 0 { break }
                     }
@@ -461,36 +502,75 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, s
                 print_line("error: return: outside subroutine")?
                 return 1
             }
+            if cmd == "if" && is_block_open(line) {
+                let expanded_line = expand_vars(line, vars)
+                let r = eval_cond(after_word(expanded_line, "if"), "if", false)?
+                if r == 2 {
+                    print_line("error: ${path}: line ${nstr}: command failed")?
+                    return 1
+                }
+                let idepth: u64 = 1
+                let end_idx: u64 = i + 1
+                loop {
+                    if end_idx >= lines.len() {
+                        print_line("error: if: missing end")?
+                        return 1
+                    }
+                    let bline = trim_line(lines[end_idx])
+                    if is_block_open(bline) { idepth = idepth + 1 }
+                    if cmd_name(bline) == "end" {
+                        idepth = idepth - 1
+                        if idepth == 0 { break }
+                    }
+                    end_idx = end_idx + 1
+                }
+                if r == 1 {
+                    let k: u64 = i + 1
+                    loop {
+                        if k >= end_idx { break }
+                        let bline = trim_line(lines[k])
+                        if !bline.is_empty() && !bline.starts_with("#") {
+                            let bn = k + 1
+                            let bnstr = std.text.show(bn)
+                            std.sys.Stdio.write_out("run: ${path}: ${bnstr}: ${bline}\n")?
+                            let bcmd = cmd_name(bline)
+                            if bcmd == "exit" {
+                                print_line("run: stopped at line ${bnstr} (exit)")?
+                                return 0
+                            }
+                            if bcmd == "run" {
+                                let rc = do_run(cmd_arg(bline), depth + 1, mut vars, mut subs, mut sub_lines)?
+                                if rc != 0 { return rc }
+                            } else if bcmd == "end" {
+                                // unreachable
+                            } else {
+                                let expanded = expand_vars(bline, vars)
+                                let br = dispatch(expanded, mut vars, mut subs, mut sub_lines, depth + 1, path, bnstr, true, 0)?
+                                if br == 2 {
+                                    print_line("run: stopped at line ${bnstr} (exit)")?
+                                    return 0
+                                }
+                                if br == 1 {
+                                    print_line("error: ${path}: line ${bnstr}: command failed")?
+                                    return 1
+                                }
+                            }
+                        }
+                        k = k + 1
+                    }
+                }
+                i = end_idx + 1
+                continue
+            }
             if cmd == "while" {
                 let expanded_line = expand_vars(line, vars)
-                let rest = after_word(expanded_line, "while")
-                if rest.is_empty() {
-                    print_line("usage: while <lhs> ==|!= <rhs>")?
-                    return 1
-                }
-                let sp1 = rest.find(" ") ?? rest.len()
-                if sp1 >= rest.len() {
-                    print_line("error: while: expected == or !=")?
-                    return 1
-                }
-                let rest2 = trim_line(rest[sp1 + 1..rest.len()].clone())
-                let sp2 = rest2.find(" ") ?? rest2.len()
-                if sp2 >= rest2.len() {
-                    print_line("error: while: expected == or !=")?
-                    return 1
-                }
-                let op = rest2[0..sp2].clone()
-                if op != "==" && op != "!=" {
-                    print_line("error: while: expected == or !=")?
-                    return 1
-                }
-                let rest3 = trim_line(rest2[sp2 + 1..rest2.len()].clone())
-                if rest3.is_empty() {
-                    print_line("usage: while <lhs> ==|!= <rhs>")?
+                let r = eval_cond(after_word(expanded_line, "while"), "while", false)?
+                if r == 2 {
+                    print_line("error: ${path}: line ${nstr}: command failed")?
                     return 1
                 }
 
-                // Find matching end (nesting-aware: fn and while count).
+                // Find matching end (nesting-aware: if/while/fn count).
                 let wdepth: u64 = 1
                 let end_idx: u64 = i + 1
                 loop {
@@ -499,10 +579,8 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, s
                         return 1
                     }
                     let bline = trim_line(lines[end_idx])
-                    let bc = cmd_name(bline)
-                    if bc == "fn" { wdepth = wdepth + 1 }
-                    if bc == "while" { wdepth = wdepth + 1 }
-                    if bc == "end" {
+                    if is_block_open(bline) { wdepth = wdepth + 1 }
+                    if cmd_name(bline) == "end" {
                         wdepth = wdepth - 1
                         if wdepth == 0 { break }
                     }
@@ -519,23 +597,12 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, s
                     }
                     // Re-expand the condition every iteration: $i must track the counter.
                     let cur_line = expand_vars(line, vars)
-                    let cre = after_word(cur_line, "while")
-                    let csp1 = cre.find(" ") ?? cre.len()
-                    if csp1 >= cre.len() {
-                        print_line("error: while: expected == or !=")?
+                    let cr = eval_cond(after_word(cur_line, "while"), "while", false)?
+                    if cr == 2 {
+                        print_line("error: ${path}: line ${nstr}: command failed")?
                         return 1
                     }
-                    let clhs = cre[0..csp1].clone()
-                    let cre2 = trim_line(cre[csp1 + 1..cre.len()].clone())
-                    let csp2 = cre2.find(" ") ?? cre2.len()
-                    if csp2 >= cre2.len() {
-                        print_line("error: while: expected == or !=")?
-                        return 1
-                    }
-                    let cop = cre2[0..csp2].clone()
-                    let crhs = trim_line(cre2[csp2 + 1..cre2.len()].clone())
-                    let cond = if cop == "==" { clhs == crhs } else { clhs != crhs }
-                    if !cond { break }
+                    if cr == 0 { break }
                     let k: u64 = i + 1
                     loop {
                         if k >= end_idx { break }
@@ -561,7 +628,10 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, s
                                     print_line("run: stopped at line ${bnstr} (exit)")?
                                     return 0
                                 }
-                                if r == 1 { return 1 }
+                                if r == 1 {
+                                    print_line("error: ${path}: line ${bnstr}: command failed")?
+                                    return 1
+                                }
                             }
                         }
                         k = k + 1
@@ -581,7 +651,10 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, s
                 print_line("run: stopped at line ${nstr} (exit)")?
                 return 0
             }
-            if r == 1 { return 1 }
+            if r == 1 {
+                print_line("error: ${path}: line ${nstr}: command failed")?
+                return 1
+            }
         }
         i = i + 1
     }

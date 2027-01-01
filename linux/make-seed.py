@@ -175,6 +175,41 @@ write_files:
       end
       call recurse
       echo unreachable
+  - path: /opt/bloodos/examples/cmp.blood
+    permissions: '0644'
+    content: |
+      # numeric comparison
+      set a 05
+      if $a < 6
+      echo lt-ok
+      end
+      if 5 > 3
+      echo gt-ok
+      end
+      if 3 < 3
+      echo should-not-print
+      end
+      echo done
+  - path: /opt/bloodos/examples/cmp-err.blood
+    permissions: '0644'
+    content: |
+      # non-numeric operand
+      if abc < 6
+      echo unreachable
+      end
+  - path: /opt/bloodos/examples/demo.blood
+    permissions: '0644'
+    content: |
+      # Blood-OS demo: fn + while + args + counter
+      fn tick
+      echo tick $1
+      end
+      set i 5
+      while $i > 0
+      call tick $i
+      sub i 1
+      end
+      echo done $i
 {runcmd}
 """
 meta_data = f"instance-id: {INSTANCE_ID}\nlocal-hostname: blood-os\n"

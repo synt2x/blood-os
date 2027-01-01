@@ -233,7 +233,6 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>) -> u64 needs { std.s
                     print_line("error: while: expected == or !=")?
                     return 1
                 }
-                let lhs = rest[0..sp1].clone()
                 let rest2 = trim_line(rest[sp1 + 1..rest.len()].clone())
                 let sp2 = rest2.find(" ") ?? rest2.len()
                 if sp2 >= rest2.len() {
@@ -250,7 +249,6 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>) -> u64 needs { std.s
                     print_line("usage: while <lhs> ==|!= <rhs>")?
                     return 1
                 }
-                let rhs = rest3
 
                 // Find matching end (nesting-aware).
                 let wdepth: u64 = 1
@@ -278,7 +276,24 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>) -> u64 needs { std.s
                         print_line("error: while: iteration limit exceeded")?
                         return 1
                     }
-                    let cond = if op == "==" { lhs == rhs } else { lhs != rhs }
+                    // Re-expand the condition every iteration: $i must track the counter.
+                    let cur_line = expand_vars(line, vars)
+                    let cre = after_word(cur_line, "while")
+                    let csp1 = cre.find(" ") ?? cre.len()
+                    if csp1 >= cre.len() {
+                        print_line("error: while: expected == or !=")?
+                        return 1
+                    }
+                    let clhs = cre[0..csp1].clone()
+                    let cre2 = trim_line(cre[csp1 + 1..cre.len()].clone())
+                    let csp2 = cre2.find(" ") ?? cre2.len()
+                    if csp2 >= cre2.len() {
+                        print_line("error: while: expected == or !=")?
+                        return 1
+                    }
+                    let cop = cre2[0..csp2].clone()
+                    let crhs = trim_line(cre2[csp2 + 1..cre2.len()].clone())
+                    let cond = if cop == "==" { clhs == crhs } else { clhs != crhs }
                     if !cond { break }
                     let k: u64 = i + 1
                     loop {

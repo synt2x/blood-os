@@ -214,6 +214,7 @@ write_files:
     permissions: '0644'
     content: |
       # Blood-OS launcher
+      set __trace 0
       set run 1
       while $run == 1
       cls
@@ -232,19 +233,27 @@ write_files:
       input choice
       if $choice == 1
       cls
+      set __trace 1
       run /opt/bloodos/examples/demo.blood
+      set __trace 0
       end
       if $choice == 2
       cls
+      set __trace 1
       run /opt/bloodos/examples/cmp.blood
+      set __trace 0
       end
       if $choice == 3
       cls
+      set __trace 1
       run /opt/bloodos/examples/while.blood
+      set __trace 0
       end
       if $choice == 4
       cls
+      set __trace 1
       run /opt/bloodos/examples/fn.blood
+      set __trace 0
       end
       if $choice == 5
       cls

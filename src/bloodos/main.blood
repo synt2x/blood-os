@@ -101,6 +101,14 @@ fn emit_cls() needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out(std.bytes.of_str("\x1B[0m\x1B]R\x1B[2J\x1B[H"))?
 }
 
+// Trace each executed line unless the script set __trace to 0 (used by desk.blood).
+fn emit_trace(path: str, n: str, line: str, vars: Map<str, str>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let tr = match vars.lookup("__trace") { .Some(v) => v, .None => "1" }
+    if tr == "1" {
+        std.sys.Stdio.write_out("run: ${path}: ${n}: ${line}\n")?
+    }
+}
+
 // Reads one line from stdin byte-by-byte into `line`, keeping buffered bytes in `buf`.
 // result: 1=line ready, 0=EOF with no partial line
 fn read_line(mut buf: std.bytes.Bytes, mut line: std.bytes.Bytes) -> u64 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
@@ -620,7 +628,7 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, s
         let n = i + 1
         let nstr = std.text.show(n)
         if !line.is_empty() && !line.starts_with("#") {
-            std.sys.Stdio.write_out("run: ${path}: ${nstr}: ${line}\n")?
+            emit_trace(path, nstr, line, vars)?
             let cmd = cmd_name(line)
             if cmd == "exit" {
                 print_line("run: stopped at line ${nstr} (exit)")?
@@ -706,7 +714,7 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, s
                         if !bline.is_empty() && !bline.starts_with("#") {
                             let bn = k + 1
                             let bnstr = std.text.show(bn)
-                            std.sys.Stdio.write_out("run: ${path}: ${bnstr}: ${bline}\n")?
+                            emit_trace(path, bnstr, bline, vars)?
                             let bcmd = cmd_name(bline)
                             if bcmd == "exit" {
                                 print_line("run: stopped at line ${bnstr} (exit)")?
@@ -784,7 +792,7 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, s
                         if !bline.is_empty() && !bline.starts_with("#") {
                             let bn = k + 1
                             let bnstr = std.text.show(bn)
-                            std.sys.Stdio.write_out("run: ${path}: ${bnstr}: ${bline}\n")?
+                            emit_trace(path, bnstr, bline, vars)?
                             let bcmd = cmd_name(bline)
                             if bcmd == "exit" {
                                 print_line("run: stopped at line ${bnstr} (exit)")?
@@ -820,7 +828,7 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, s
                                         if !jl.is_empty() && !jl.starts_with("#") {
                                             let jn = j + 1
                                             let jnstr = std.text.show(jn)
-                                            std.sys.Stdio.write_out("run: ${path}: ${jnstr}: ${jl}\n")?
+                                            emit_trace(path, jnstr, jl, vars)?
                                             let jcmd = cmd_name(jl)
                                             if jcmd == "exit" {
                                                 print_line("run: stopped at line ${jnstr} (exit)")?

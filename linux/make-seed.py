@@ -236,24 +236,32 @@ write_files:
       set __trace 1
       run /opt/bloodos/examples/demo.blood
       set __trace 0
+      echo press enter
+      input hold
       end
       if $choice == 2
       cls
       set __trace 1
       run /opt/bloodos/examples/cmp.blood
       set __trace 0
+      echo press enter
+      input hold
       end
       if $choice == 3
       cls
       set __trace 1
       run /opt/bloodos/examples/while.blood
       set __trace 0
+      echo press enter
+      input hold
       end
       if $choice == 4
       cls
       set __trace 1
       run /opt/bloodos/examples/fn.blood
       set __trace 0
+      echo press enter
+      input hold
       end
       if $choice == 5
       cls

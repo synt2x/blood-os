@@ -149,6 +149,32 @@ write_files:
       while $i != 3
       end
       echo unreachable
+  - path: /opt/bloodos/examples/fn.blood
+    permissions: '0644'
+    content: |
+      # fn with arguments and return
+      fn greet
+      echo hello $1
+      end
+      call greet world
+      call greet blood
+      echo [$1]
+      echo done
+  - path: /opt/bloodos/examples/args.blood
+    permissions: '0644'
+    content: |
+      # script arguments
+      echo $1 $2
+      echo done
+  - path: /opt/bloodos/examples/deep.blood
+    permissions: '0644'
+    content: |
+      # call depth guard
+      fn recurse
+      call recurse
+      end
+      call recurse
+      echo unreachable
 {runcmd}
 """
 meta_data = f"instance-id: {INSTANCE_ID}\nlocal-hostname: blood-os\n"

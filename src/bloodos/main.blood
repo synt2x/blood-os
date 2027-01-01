@@ -32,6 +32,10 @@ fn is_name_start(b: u8) -> bool {
     (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
 }
 
+fn is_digit(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
 fn expand_vars(s: str, vars: Map<str, str>) -> str {
     let out = std.bytes.Bytes.new()
     let bytes = std.bytes.of_str(s)
@@ -52,6 +56,18 @@ fn expand_vars(s: str, vars: Map<str, str>) -> str {
                 .None => { out.push_str("$"); out.push_str(name) }
             }
             i = j
+            continue
+        }
+        if b == 36 && i + 1 < bytes.len() && is_digit(bytes[i + 1]) {
+            let key_bytes = std.bytes.Bytes.new()
+            key_bytes.push_str("__arg_")
+            key_bytes.push_byte(bytes[i + 1])
+            let key = key_bytes.to_str() ?? ""
+            match vars.lookup(key) {
+                .Some(val) => { out.push_str(val) }
+                .None => { out.push_str("$"); out.push_byte(bytes[i + 1]) }
+            }
+            i = i + 2
             continue
         }
         out.push_byte(b)
@@ -77,7 +93,7 @@ fn after_word(s: str, word: str) -> str {
     trim_line(s[word.len()..s.len()].clone())
 }
 
-fn eval_if(line: str, mut vars: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn eval_if(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let rest = after_word(line, "if")
     if rest.is_empty() {
         print_line("usage: if <lhs> ==|!= <rhs> <command>")?
@@ -114,17 +130,17 @@ fn eval_if(line: str, mut vars: Map<str, str>) -> u64 needs { std.sys.Stdio, std
     }
     let cond = if op == "==" { lhs == rhs } else { lhs != rhs }
     if cond {
-        return dispatch(body, mut vars)?
+        return dispatch(body, mut vars, mut subs)?
     }
     0
 }
 
 // result: 0=ok, 1=error/unknown, 2=exit
-fn dispatch(line: str, mut vars: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn dispatch(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let cmd = cmd_name(line)
     if cmd.is_empty() || cmd.starts_with("#") { return 0 }
     if cmd == "help" {
-        print_line("commands: help ver echo set add sub if while run exit")?
+        print_line("commands: help ver echo set add sub if while fn call run exit")?
         return 0
     }
     if cmd == "ver" {
@@ -139,6 +155,11 @@ fn dispatch(line: str, mut vars: Map<str, str>) -> u64 needs { std.sys.Stdio, st
             return 1
         }
         let name = arg[0..sp].clone()
+        let first_byte = std.bytes.of_str(name)[0]
+        if first_byte >= 48 && first_byte <= 57 {
+            print_line("error: set: invalid name")?
+            return 1
+        }
         let value = arg[sp + 1..arg.len()].clone()
         vars.insert(name, value)
         return 0
@@ -169,7 +190,7 @@ fn dispatch(line: str, mut vars: Map<str, str>) -> u64 needs { std.sys.Stdio, st
         return 0
     }
     if cmd == "if" {
-        return eval_if(line, mut vars)?
+        return eval_if(line, mut vars, mut subs)?
     }
     if cmd == "exit" {
         return 2
@@ -185,11 +206,23 @@ fn dispatch(line: str, mut vars: Map<str, str>) -> u64 needs { std.sys.Stdio, st
         print_line("error: end: no open while")?
         return 1
     }
+    if cmd == "fn" {
+        print_line("error: fn: only in scripts")?
+        return 1
+    }
+    if cmd == "call" {
+        print_line("error: call: only in scripts")?
+        return 1
+    }
+    if cmd == "return" {
+        print_line("error: return: outside subroutine")?
+        return 1
+    }
     print_line("unknown command: ${cmd} (try help)")?
     1
 }
 
-fn run_file(path: str, depth: u64, mut vars: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     if depth > 8 {
         print_line("error: run: too deep")?
         return 1
@@ -216,10 +249,244 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>) -> u64 needs { std.s
                     print_line("error: ${path}: line ${std.text.show(n)}: run needs a path")?
                     return 1
                 }
-                let rc = run_file(arg2, depth + 1, mut vars)?
+                let rc = run_file(arg2, depth + 1, mut vars, mut subs)?
                 if rc != 0 { return rc }
                 i = i + 1
                 continue
+            }
+            if cmd == "fn" {
+                let rest = cmd_arg(line)
+                if rest.is_empty() {
+                    print_line("usage: fn <name>")?
+                    return 1
+                }
+                // Scan ahead to matching end (nesting-aware: fn and while count).
+                let fdepth: u64 = 1
+                let end_idx: u64 = i + 1
+                loop {
+                    if end_idx >= lines.len() {
+                        print_line("error: fn: missing end")?
+                        return 1
+                    }
+                    let bline = trim_line(lines[end_idx])
+                    let bc = cmd_name(bline)
+                    if bc == "fn" { fdepth = fdepth + 1 }
+                    if bc == "while" { fdepth = fdepth + 1 }
+                    if bc == "end" {
+                        fdepth = fdepth - 1
+                        if fdepth == 0 { break }
+                    }
+                    end_idx = end_idx + 1
+                }
+                // Collect body lines (i+1 .. end_idx-1), skipping blanks/comments.
+                let body_bytes = std.bytes.Bytes.new()
+                let k: u64 = i + 1
+                loop {
+                    if k >= end_idx { break }
+                    let bline = trim_line(lines[k])
+                    if !bline.is_empty() && !bline.starts_with("#") {
+                        body_bytes.push_str(bline)
+                        body_bytes.push_byte(10)
+                    }
+                    k = k + 1
+                }
+                let body = body_bytes.to_str() ?? ""
+                subs.insert(rest, body)
+                i = end_idx + 1
+                continue
+            }
+            if cmd == "call" {
+                let rest = cmd_arg(line)
+                if rest.is_empty() {
+                    print_line("usage: call <name> [args…]")?
+                    return 1
+                }
+                let sp = rest.find(" ") ?? rest.len()
+                let name = rest[0..sp].clone()
+                let call_args = if sp >= rest.len() { "" } else { rest[sp + 1..rest.len()].clone() }
+                match subs.lookup(name) {
+                    .None => {
+                        print_line("error: call: unknown subroutine: ${name}")?
+                        return 1
+                    }
+                    .Some(body) => {
+                        if depth >= 8 {
+                            print_line("error: call: too deep")?
+                            return 1
+                        }
+                        // Save current arg frame (__arg_1..__arg_9 + __arg_count) to depth slot.
+                        let level = depth + 1
+                        let level_bytes = std.bytes.Bytes.new()
+                        level_bytes.push_str("__saved_arg_")
+                        let ls = std.text.show(level)
+                        let lsb = std.bytes.of_str(ls)
+                        let lj: u64 = 0
+                        loop {
+                            if lj >= lsb.len() { break }
+                            level_bytes.push_byte(lsb[lj])
+                            lj = lj + 1
+                        }
+                        level_bytes.push_byte(95)
+                        // Save each arg.
+                        let j: u64 = 1
+                        loop {
+                            if j > 9 { break }
+                            let skey_bytes = std.bytes.Bytes.new()
+                            skey_bytes.push_str(level_bytes.to_str() ?? "")
+                            let sj = std.text.show(j)
+                            let sjb = std.bytes.of_str(sj)
+                            let sjj: u64 = 0
+                            loop {
+                                if sjj >= sjb.len() { break }
+                                skey_bytes.push_byte(sjb[sjj])
+                                sjj = sjj + 1
+                            }
+                            let skey = skey_bytes.to_str() ?? ""
+                            let akey = "__arg_${std.text.show(j)}"
+                            match vars.lookup(akey) {
+                                .Some(v) => { vars.insert(skey, v) }
+                                .None => { }
+                            }
+                            j = j + 1
+                        }
+                        // Save count.
+                        let ckey_bytes = std.bytes.Bytes.new()
+                        ckey_bytes.push_str(level_bytes.to_str() ?? "")
+                        ckey_bytes.push_byte(95)
+                        ckey_bytes.push_str("count")
+                        let ckey = ckey_bytes.to_str() ?? ""
+                        match vars.lookup("__arg_count") {
+                            .Some(v) => { vars.insert(ckey, v) }
+                            .None => { }
+                        }
+                        // Parse call_args into individual args (space-separated).
+                        let args_bytes = std.bytes.of_str(call_args)
+                        let arg_count: u64 = 0
+                        let ai: u64 = 0
+                        loop {
+                            if ai >= args_bytes.len() { break }
+                            // Skip spaces.
+                            if args_bytes[ai] == 32 { ai = ai + 1; continue }
+                            // Read token.
+                            let tok_start = ai
+                            loop {
+                                if ai >= args_bytes.len() { break }
+                                if args_bytes[ai] == 32 { break }
+                                ai = ai + 1
+                            }
+                            let tok_len = ai - tok_start
+                            if tok_len > 0 {
+                                let nxt = arg_count + 1
+                                if nxt <= 9 {
+                                    let tbytes = std.bytes.Bytes.new()
+                                    let tk: u64 = 0
+                                    loop {
+                                        if tk >= tok_len { break }
+                                        tbytes.push_byte(args_bytes[tok_start + tk])
+                                        tk = tk + 1
+                                    }
+                                    let tstr = tbytes.to_str() ?? ""
+                                    vars.insert("__arg_${std.text.show(nxt)}", tstr)
+                                }
+                                arg_count = nxt
+                            }
+                        }
+                        vars.insert("__arg_count", std.text.show(arg_count))
+                        // Execute subroutine body line by line.
+                        let body_lines = body.split("\n")
+                        let bi: u64 = 0
+                        let call_rc: u64 = 0
+                        loop {
+                            if bi >= body_lines.len() { break }
+                            let bline = trim_line(body_lines[bi])
+                            if !bline.is_empty() && !bline.starts_with("#") {
+                                let bn = bi + 1
+                                std.sys.Stdio.write_out("run: ${path}: ${std.text.show(n)}: ${bline}\n")?
+                                let bcmd = cmd_name(bline)
+                                if bcmd == "exit" {
+                                    print_line("run: stopped at line ${std.text.show(bn)} (exit)")?
+                                    return 0
+                                }
+                                if bcmd == "run" {
+                                    let barg = cmd_arg(bline)
+                                    let barg2 = expand_vars(barg, vars)
+                                    if barg2.is_empty() {
+                                        print_line("error: ${path}: line ${std.text.show(bn)}: run needs a path")?
+                                        return 1
+                                    }
+                                    let rc = run_file(barg2, depth + 1, mut vars, mut subs)?
+                                    if rc != 0 { return rc }
+                                } else if bcmd == "return" {
+                                    call_rc = 0
+                                    bi = body_lines.len()
+                                    break
+                                } else if bcmd == "fn" || bcmd == "end" || bcmd == "while" {
+                                    // These are structural; skip inside subroutine body.
+                                } else {
+                                    let expanded = expand_vars(bline, vars)
+                                    let r = dispatch(expanded, mut vars, mut subs)?
+                                    if r == 2 {
+                                        print_line("run: stopped at line ${std.text.show(bn)} (exit)")?
+                                        return 0
+                                    }
+                                    if r == 1 {
+                                        print_line("error: ${path}: line ${std.text.show(bn)}: command failed")?
+                                        return 1
+                                    }
+                                }
+                            }
+                            bi = bi + 1
+                        }
+                        // Restore arg frame from depth slot.
+                        let level = depth + 1
+                        let level_bytes = std.bytes.Bytes.new()
+                        level_bytes.push_str("__saved_arg_")
+                        let ls = std.text.show(level)
+                        let lsb = std.bytes.of_str(ls)
+                        let lj: u64 = 0
+                        loop {
+                            if lj >= lsb.len() { break }
+                            level_bytes.push_byte(lsb[lj])
+                            lj = lj + 1
+                        }
+                        level_bytes.push_byte(95)
+                        let j: u64 = 1
+                        loop {
+                            if j > 9 { break }
+                            let skey_bytes = std.bytes.Bytes.new()
+                            skey_bytes.push_str(level_bytes.to_str() ?? "")
+                            let sj = std.text.show(j)
+                            let sjb = std.bytes.of_str(sj)
+                            let sjj: u64 = 0
+                            loop {
+                                if sjj >= sjb.len() { break }
+                                skey_bytes.push_byte(sjb[sjj])
+                                sjj = sjj + 1
+                            }
+                            let skey = skey_bytes.to_str() ?? ""
+                            match vars.lookup(skey) {
+                                .Some(v) => { vars.insert("__arg_${std.text.show(j)}", v) }
+                                .None => { vars.insert("__arg_${std.text.show(j)}", "") }
+                            }
+                            j = j + 1
+                        }
+                        let ckey_bytes = std.bytes.Bytes.new()
+                        ckey_bytes.push_str(level_bytes.to_str() ?? "")
+                        ckey_bytes.push_byte(95)
+                        ckey_bytes.push_str("count")
+                        let ckey = ckey_bytes.to_str() ?? ""
+                        match vars.lookup(ckey) {
+                            .Some(v) => { vars.insert("__arg_count", v) }
+                            .None => { vars.insert("__arg_count", "0") }
+                        }
+                        i = i + 1
+                        continue
+                    }
+                }
+            }
+            if cmd == "return" {
+                print_line("error: return: outside subroutine")?
+                return 1
             }
             if cmd == "while" {
                 let expanded_line = expand_vars(line, vars)
@@ -250,7 +517,7 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>) -> u64 needs { std.s
                     return 1
                 }
 
-                // Find matching end (nesting-aware).
+                // Find matching end (nesting-aware: fn and while count).
                 let wdepth: u64 = 1
                 let end_idx: u64 = i + 1
                 loop {
@@ -260,6 +527,7 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>) -> u64 needs { std.s
                     }
                     let bline = trim_line(lines[end_idx])
                     let bc = cmd_name(bline)
+                    if bc == "fn" { wdepth = wdepth + 1 }
                     if bc == "while" { wdepth = wdepth + 1 }
                     if bc == "end" {
                         wdepth = wdepth - 1
@@ -314,13 +582,231 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>) -> u64 needs { std.s
                                     print_line("error: ${path}: line ${std.text.show(bn)}: run needs a path")?
                                     return 1
                                 }
-                                let rc = run_file(barg2, depth + 1, mut vars)?
+                                let rc = run_file(barg2, depth + 1, mut vars, mut subs)?
                                 if rc != 0 { return rc }
+                            } else if bcmd == "fn" {
+                                // fn inside while body: register, skip body.
+                                let rest = cmd_arg(bline)
+                                if rest.is_empty() {
+                                    print_line("usage: fn <name>")?
+                                    return 1
+                                }
+                                let fdepth: u64 = 1
+                                let fend_idx: u64 = k + 1
+                                loop {
+                                    if fend_idx >= lines.len() {
+                                        print_line("error: fn: missing end")?
+                                        return 1
+                                    }
+                                    let fb = trim_line(lines[fend_idx])
+                                    let fbc = cmd_name(fb)
+                                    if fbc == "fn" { fdepth = fdepth + 1 }
+                                    if fbc == "while" { fdepth = fdepth + 1 }
+                                    if fbc == "end" {
+                                        fdepth = fdepth - 1
+                                        if fdepth == 0 { break }
+                                    }
+                                    fend_idx = fend_idx + 1
+                                }
+                                let fbody_bytes = std.bytes.Bytes.new()
+                                let fk: u64 = k + 1
+                                loop {
+                                    if fk >= fend_idx { break }
+                                    let fb = trim_line(lines[fk])
+                                    if !fb.is_empty() && !fb.starts_with("#") {
+                                        fbody_bytes.push_str(fb)
+                                        fbody_bytes.push_byte(10)
+                                    }
+                                    fk = fk + 1
+                                }
+                                let fbody = fbody_bytes.to_str() ?? ""
+                                subs.insert(rest, fbody)
+                                k = fend_idx
+                                continue
+                            } else if bcmd == "call" {
+                                let rest = cmd_arg(bline)
+                                if rest.is_empty() {
+                                    print_line("usage: call <name> [args…]")?
+                                    return 1
+                                }
+                                let sp = rest.find(" ") ?? rest.len()
+                                let name = rest[0..sp].clone()
+                                let call_args = if sp >= rest.len() { "" } else { rest[sp + 1..rest.len()].clone() }
+                                match subs.lookup(name) {
+                                    .None => {
+                                        print_line("error: call: unknown subroutine: ${name}")?
+                                        return 1
+                                    }
+                                    .Some(body) => {
+                                        if depth >= 8 {
+                                            print_line("error: call: too deep")?
+                                            return 1
+                                        }
+                                        // Save arg frame.
+                                        let level = depth + 1
+                                        let level_bytes = std.bytes.Bytes.new()
+                                        level_bytes.push_str("__saved_arg_")
+                                        let ls = std.text.show(level)
+                                        let lsb = std.bytes.of_str(ls)
+                                        let lj: u64 = 0
+                                        loop {
+                                            if lj >= lsb.len() { break }
+                                            level_bytes.push_byte(lsb[lj])
+                                            lj = lj + 1
+                                        }
+                                        level_bytes.push_byte(95)
+                                        let j: u64 = 1
+                                        loop {
+                                            if j > 9 { break }
+                                            let skey_bytes = std.bytes.Bytes.new()
+                                            skey_bytes.push_str(level_bytes.to_str() ?? "")
+                                            let sj = std.text.show(j)
+                                            let sjb = std.bytes.of_str(sj)
+                                            let sjj: u64 = 0
+                                            loop {
+                                                if sjj >= sjb.len() { break }
+                                                skey_bytes.push_byte(sjb[sjj])
+                                                sjj = sjj + 1
+                                            }
+                                            let skey = skey_bytes.to_str() ?? ""
+                                            let akey = "__arg_${std.text.show(j)}"
+                                            match vars.lookup(akey) {
+                                                .Some(v) => { vars.insert(skey, v) }
+                                                .None => { }
+                                            }
+                                            j = j + 1
+                                        }
+                                        let ckey_bytes = std.bytes.Bytes.new()
+                                        ckey_bytes.push_str(level_bytes.to_str() ?? "")
+                                        ckey_bytes.push_byte(95)
+                                        ckey_bytes.push_str("count")
+                                        let ckey = ckey_bytes.to_str() ?? ""
+                                        match vars.lookup("__arg_count") {
+                                            .Some(v) => { vars.insert(ckey, v) }
+                                            .None => { }
+                                        }
+                                        // Parse call_args.
+                                        let args_bytes = std.bytes.of_str(call_args)
+                                        let arg_count: u64 = 0
+                                        let ai: u64 = 0
+                                        loop {
+                                            if ai >= args_bytes.len() { break }
+                                            if args_bytes[ai] == 32 { ai = ai + 1; continue }
+                                            let tok_start = ai
+                                            loop {
+                                                if ai >= args_bytes.len() { break }
+                                                if args_bytes[ai] == 32 { break }
+                                                ai = ai + 1
+                                            }
+                                            let tok_len = ai - tok_start
+                                            if tok_len > 0 {
+                                                let nxt = arg_count + 1
+                                                if nxt <= 9 {
+                                                    let tbytes = std.bytes.Bytes.new()
+                                                    let tk: u64 = 0
+                                                    loop {
+                                                        if tk >= tok_len { break }
+                                                        tbytes.push_byte(args_bytes[tok_start + tk])
+                                                        tk = tk + 1
+                                                    }
+                                                    let tstr = tbytes.to_str() ?? ""
+                                                    vars.insert("__arg_${std.text.show(nxt)}", tstr)
+                                                }
+                                                arg_count = nxt
+                                            }
+                                        }
+                                        vars.insert("__arg_count", std.text.show(arg_count))
+                                        // Execute body.
+                                        let body_lines = body.split("\n")
+                                        let bi: u64 = 0
+                                        loop {
+                                            if bi >= body_lines.len() { break }
+                                            let bline = trim_line(body_lines[bi])
+                                            if !bline.is_empty() && !bline.starts_with("#") {
+                                                let bn = bi + 1
+                                                std.sys.Stdio.write_out("run: ${path}: ${std.text.show(n)}: ${bline}\n")?
+                                                let bcmd = cmd_name(bline)
+                                                if bcmd == "exit" {
+                                                    print_line("run: stopped at line ${std.text.show(bn)} (exit)")?
+                                                    return 0
+                                                }
+                                                if bcmd == "run" {
+                                                    let barg = cmd_arg(bline)
+                                                    let barg2 = expand_vars(barg, vars)
+                                                    if barg2.is_empty() {
+                                                        print_line("error: ${path}: line ${std.text.show(bn)}: run needs a path")?
+                                                        return 1
+                                                    }
+                                                    let rc = run_file(barg2, depth + 1, mut vars, mut subs)?
+                                                    if rc != 0 { return rc }
+                                                } else if bcmd == "return" {
+                                                    bi = body_lines.len()
+                                                    break
+                                                } else if bcmd == "fn" || bcmd == "end" || bcmd == "while" {
+                                                } else {
+                                                    let expanded = expand_vars(bline, vars)
+                                                    let r = dispatch(expanded, mut vars, mut subs)?
+                                                    if r == 2 {
+                                                        print_line("run: stopped at line ${std.text.show(bn)} (exit)")?
+                                                        return 0
+                                                    }
+                                                    if r == 1 {
+                                                        print_line("error: ${path}: line ${std.text.show(bn)}: command failed")?
+                                                        return 1
+                                                    }
+                                                }
+                                            }
+                                            bi = bi + 1
+                                        }
+                                        // Restore arg frame.
+                                        let level = depth + 1
+                                        let level_bytes = std.bytes.Bytes.new()
+                                        level_bytes.push_str("__saved_arg_")
+                                        let ls = std.text.show(level)
+                                        let lsb = std.bytes.of_str(ls)
+                                        let lj: u64 = 0
+                                        loop {
+                                            if lj >= lsb.len() { break }
+                                            level_bytes.push_byte(lsb[lj])
+                                            lj = lj + 1
+                                        }
+                                        level_bytes.push_byte(95)
+                                        let j: u64 = 1
+                                        loop {
+                                            if j > 9 { break }
+                                            let skey_bytes = std.bytes.Bytes.new()
+                                            skey_bytes.push_str(level_bytes.to_str() ?? "")
+                                            let sj = std.text.show(j)
+                                            let sjb = std.bytes.of_str(sj)
+                                            let sjj: u64 = 0
+                                            loop {
+                                                if sjj >= sjb.len() { break }
+                                                skey_bytes.push_byte(sjb[sjj])
+                                                sjj = sjj + 1
+                                            }
+                                            let skey = skey_bytes.to_str() ?? ""
+                                            match vars.lookup(skey) {
+                                                .Some(v) => { vars.insert("__arg_${std.text.show(j)}", v) }
+                                                .None => { vars.insert("__arg_${std.text.show(j)}", "") }
+                                            }
+                                            j = j + 1
+                                        }
+                                        let ckey_bytes = std.bytes.Bytes.new()
+                                        ckey_bytes.push_str(level_bytes.to_str() ?? "")
+                                        ckey_bytes.push_byte(95)
+                                        ckey_bytes.push_str("count")
+                                        let ckey = ckey_bytes.to_str() ?? ""
+                                        match vars.lookup(ckey) {
+                                            .Some(v) => { vars.insert("__arg_count", v) }
+                                            .None => { vars.insert("__arg_count", "0") }
+                                        }
+                                    }
+                                }
                             } else if bcmd == "end" {
-                                // unreachable: end_idx is the matching end
+                                // unreachable
                             } else {
                                 let expanded = expand_vars(bline, vars)
-                                let r = dispatch(expanded, mut vars)?
+                                let r = dispatch(expanded, mut vars, mut subs)?
                                 if r == 2 {
                                     print_line("run: stopped at line ${std.text.show(bn)} (exit)")?
                                     return 0
@@ -339,11 +825,11 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>) -> u64 needs { std.s
                 continue
             }
             if cmd == "end" {
-                print_line("error: end: no open while")?
+                print_line("error: end: no open block")?
                 return 1
             }
             let expanded = expand_vars(line, vars)
-            let r = dispatch(expanded, mut vars)?
+            let r = dispatch(expanded, mut vars, mut subs)?
             if r == 2 {
                 print_line("run: stopped at line ${std.text.show(n)} (exit)")?
                 return 0
@@ -362,6 +848,7 @@ pub fn main() needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.M
     std.sys.Stdio.write_out("Blood-OS 0.1 (generic)\n")?
     std.sys.Stdio.write_out("Type 'help' for commands.\n")?
     let vars = Map.new<str, str>()
+    let subs = Map.new<str, str>()
     let buf = std.bytes.Bytes.new()
     let line = std.bytes.Bytes.new()
     loop {
@@ -427,11 +914,11 @@ pub fn main() needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.M
             if arg2.is_empty() {
                 print_line("usage: run <path>")?
             } else {
-                let _ = run_file(arg2, 0, mut vars)?
+                let _ = run_file(arg2, 0, mut vars, mut subs)?
             }
             continue
         }
         let expanded = expand_vars(line2, vars)
-        let _ = dispatch(expanded, mut vars)?
+        let _ = dispatch(expanded, mut vars, mut subs)?
     }
 }

@@ -119,6 +119,18 @@ write_files:
       if $mode != demo echo should-not-print
       if $mode == other echo should-not-print-too
       echo end
+  - path: /opt/bloodos/examples/math.blood
+    permissions: '0644'
+    content: |
+      # arithmetic: add/sub
+      set count 0
+      add count 5
+      echo $count
+      add count -2
+      echo $count
+      sub count 10
+      echo $count
+      echo end
 {runcmd}
 """
 meta_data = f"instance-id: {INSTANCE_ID}\nlocal-hostname: blood-os\n"

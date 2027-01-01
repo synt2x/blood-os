@@ -124,7 +124,7 @@ fn dispatch(line: str, mut vars: Map<str, str>) -> u64 needs { std.sys.Stdio, st
     let cmd = cmd_name(line)
     if cmd.is_empty() || cmd.starts_with("#") { return 0 }
     if cmd == "help" {
-        print_line("commands: help ver echo set if run exit")?
+        print_line("commands: help ver echo set add sub if run exit")?
         return 0
     }
     if cmd == "ver" {
@@ -141,6 +141,26 @@ fn dispatch(line: str, mut vars: Map<str, str>) -> u64 needs { std.sys.Stdio, st
         let name = arg[0..sp].clone()
         let value = arg[sp + 1..arg.len()].clone()
         vars.insert(name, value)
+        return 0
+    }
+    if cmd == "add" || cmd == "sub" {
+        let arg = cmd_arg(line)
+        let sp = arg.find(" ") ?? arg.len()
+        if arg.is_empty() || sp >= arg.len() {
+            print_line("usage: ${cmd} name value")?
+            return 1
+        }
+        let name = arg[0..sp].clone()
+        let rhs_raw = arg[sp + 1..arg.len()].clone()
+        let rhs = try { std.num.parse_i64(rhs_raw.trim())? } catch { _ => { print_line("error: ${cmd}: not a number: ${rhs_raw}")?; return 1 } }
+        let cur_s = match vars.lookup(name.clone()) { .Some(v) => v, .None => "0" }
+        let cur = try { std.num.parse_i64(cur_s.trim())? } catch { _ => { print_line("error: ${cmd}: not a number: ${cur_s}")?; return 1 } }
+        let out = if cmd == "add" {
+            try { cur.checked_add(rhs)? } catch { _ => { print_line("error: ${cmd}: overflow")?; return 1 } }
+        } else {
+            try { cur.checked_sub(rhs)? } catch { _ => { print_line("error: ${cmd}: overflow")?; return 1 } }
+        }
+        vars.insert(name, std.text.show(out))
         return 0
     }
     if cmd == "echo" {

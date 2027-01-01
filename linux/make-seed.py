@@ -110,6 +110,15 @@ write_files:
       echo before-error
       blah
       echo after-error
+  - path: /opt/bloodos/examples/cond.blood
+    permissions: '0644'
+    content: |
+      # conditionals: == and !=
+      set mode demo
+      if $mode == demo echo mode-is-demo
+      if $mode != demo echo should-not-print
+      if $mode == other echo should-not-print-too
+      echo end
 {runcmd}
 """
 meta_data = f"instance-id: {INSTANCE_ID}\nlocal-hostname: blood-os\n"

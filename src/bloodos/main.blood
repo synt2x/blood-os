@@ -488,7 +488,7 @@ fn dispatch(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub
             print_line("error: input: no input")?
             return 1
         }
-        let val = rline.to_str()?
+        let val = trim_line(rline.to_str()?)
         vars.insert(name, val)
         return 0
     }

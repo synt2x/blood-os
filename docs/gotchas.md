@@ -95,3 +95,8 @@
 - `if` и `while` используют одну функцию `eval_cond`; две реализации условия больше не существует.
 - При четырёх операторах (`==`, `!=`, `<`, `>`) сообщение `error: if: expected == or !=` заменено на `error: <команда>: expected comparison operator`. Старый кадр вехи `cond` — исторический.
 - `if` поддерживает обе формы: однострочную `if <lhs> <op> <rhs> <command>` и блочную `if <lhs> <op> <rhs>` … `end`.
+
+## 22) Прямая заливка framebuffer и sysfs
+- `screen` пишет напрямую в `/dev/fb0`; fbcon перерисовывает консоль поверх кадра при любом выводе в tty во время удержания — кадр жив, пока в консоли тишина.
+- `/sys/class/graphics/fb0/{virtual_size,bits_per_pixel,red,green,blue}` — источник правды о геометрии и битовых офсетах каналов (офсеты в **битах**, не байтах); хардкод геометрии не нужен.
+- Error-ветки `screen` (`cannot open framebuffer`, `bad framebuffer geometry`, `unsupported bpp`) проверены статически, не кадрами: пользователь `blood` не root и не может сломать `/dev/fb0` или sysfs на живой VM. Ветка 16 bpp — code-reviewed, не screenshot-checked (VMSVGA отдаёт 32 bpp).

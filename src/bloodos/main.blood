@@ -78,6 +78,55 @@ fn print_line(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("\n")?
 }
 
+// Reads one line from stdin byte-by-byte into `line`, keeping buffered bytes in `buf`.
+// result: 1=line ready, 0=EOF with no partial line
+fn read_line(mut buf: std.bytes.Bytes, mut line: std.bytes.Bytes) -> u64 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    loop {
+        let view = buf.view_of()
+        let i: u64 = 0
+        let found = false
+        loop {
+            if i >= view.len() { break }
+            let b = view[i]
+            if b == 10 {
+                let j: u64 = 0
+                loop {
+                    if j >= i { break }
+                    line.push_byte(view[j])
+                    j = j + 1
+                }
+                let rest = std.bytes.Bytes.new()
+                let k = i + 1
+                loop {
+                    if k >= view.len() { break }
+                    rest.push_byte(view[k])
+                    k = k + 1
+                }
+                buf = rest
+                found = true
+                break
+            }
+            i = i + 1
+        }
+        if found { return 1 }
+
+        let v2 = buf.view_of()
+        let m: u64 = 0
+        loop {
+            if m >= v2.len() { break }
+            line.push_byte(v2[m])
+            m = m + 1
+        }
+        buf = std.bytes.Bytes.new()
+
+        let n = std.sys.Stdio.read_in(mut buf)?
+        if n == 0 {
+            if line.len() > 0 { return 1 }
+            return 0
+        }
+    }
+}
+
 fn starts_with_word(s: str, word: str) -> bool {
     if !s.starts_with(word) { return false }
     if s.len() == word.len() { return true }
@@ -163,6 +212,98 @@ fn set_args(mut vars: Map<str, str>, args: str) {
     vars.insert("__arg_count", std.text.show(count))
 }
 
+fn field_of(s: str, key: str) -> Option<str> {
+    let prefix = "${key}:"
+    let parts = s.split(" ")
+    let i: u64 = 0
+    loop {
+        if i >= parts.len() { break }
+        let p = trim_line(parts[i])
+        if p.starts_with(prefix) {
+            return .Some(p[prefix.len()..p.len()].clone())
+        }
+        i = i + 1
+    }
+    .None
+}
+
+fn bit_field(s: str, key: str) -> Option<u64> {
+    match field_of(s, key) {
+        .Some(v) => try { .Some(std.num.parse_u64(v)?) } catch { _ => .None },
+        .None => .None
+    }
+}
+
+// Paint a vertical blood-red gradient directly onto /dev/fb0, hold until Enter.
+// result: 0=ok, 1=error (message already printed)
+fn draw_screen(mut buf: std.bytes.Bytes, mut line: std.bytes.Bytes) -> u64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let vs = try { std.sys.Fs.read_text("/sys/class/graphics/fb0/virtual_size")? } catch { _ => { print_line("error: screen: cannot open framebuffer")?; return 1 } }
+    let bpp_s = try { std.sys.Fs.read_text("/sys/class/graphics/fb0/bits_per_pixel")? } catch { _ => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
+    let rs = try { std.sys.Fs.read_text("/sys/class/graphics/fb0/red")? } catch { _ => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
+    let gs = try { std.sys.Fs.read_text("/sys/class/graphics/fb0/green")? } catch { _ => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
+    let bs = try { std.sys.Fs.read_text("/sys/class/graphics/fb0/blue")? } catch { _ => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
+
+    let dims = trim_line(vs).split("x")
+    if dims.len() != 2 {
+        print_line("error: screen: bad framebuffer geometry")?
+        return 1
+    }
+    let w = try { std.num.parse_u64(trim_line(dims[0]))? } catch { _ => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
+    let h = try { std.num.parse_u64(trim_line(dims[1]))? } catch { _ => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
+    let bpp = try { std.num.parse_u64(trim_line(bpp_s))? } catch { _ => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
+    if bpp != 16 && bpp != 32 {
+        print_line("error: screen: unsupported bpp: ${trim_line(bpp_s)}")?
+        return 1
+    }
+    let roff = match bit_field(rs, "offset") { .Some(v) => v, .None => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
+    let goff = match bit_field(gs, "offset") { .Some(v) => v, .None => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
+    let boff = match bit_field(bs, "offset") { .Some(v) => v, .None => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
+    let rlen = match bit_field(rs, "length") { .Some(v) => v, .None => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
+    let glen = match bit_field(gs, "length") { .Some(v) => v, .None => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
+    let blen = match bit_field(bs, "length") { .Some(v) => v, .None => { print_line("error: screen: bad framebuffer geometry")?; return 1 } }
+    if rlen > 8 || glen > 8 || blen > 8 || w == 0 || h == 0 {
+        print_line("error: screen: bad framebuffer geometry")?
+        return 1
+    }
+
+    let _ = try { std.sys.Process.run(std.sys.command("setterm -cursor off"))? } catch { _ => { print_line("error: screen: cannot hide cursor")?; return 1 } }
+
+    let rmax: u64 = if rlen >= 8 { 255 } else { (1 << rlen) - 1 }
+    let gmax: u64 = if glen >= 8 { 255 } else { (1 << glen) - 1 }
+    let bmax: u64 = if blen >= 8 { 255 } else { (1 << blen) - 1 }
+    let frame = std.bytes.Bytes.new()
+    let y: u64 = 0
+    loop {
+        if y >= h { break }
+        let t: u64 = if h > 1 { (y * 255) / (h - 1) } else { 255 }
+        let r: u64 = (0x4A * (255 - t) + 0xFF * t) / 255
+        let g: u64 = (0x1E * t) / 255
+        let b: u64 = (0x1E * t) / 255
+        let rv = (r * rmax) / 255
+        let gv = (g * gmax) / 255
+        let bv = (b * bmax) / 255
+        let pixel: u64 = (rv << roff) | (gv << goff) | (bv << boff)
+        let px = std.bytes.Bytes.new()
+        if bpp == 32 {
+            px.push_u32_le(pixel.to_u32())
+        } else {
+            px.push_u16_le(pixel.to_u16())
+        }
+        let x: u64 = 0
+        loop {
+            if x >= w { break }
+            frame.push_bytes(px.view_of())
+            x = x + 1
+        }
+        y = y + 1
+    }
+    let _ = try { std.sys.Fs.write("/dev/fb0", frame.into_vec())? } catch { _ => { print_line("error: screen: cannot open framebuffer")?; return 1 } }
+
+    let _ = read_line(mut buf, mut line)?
+    let _ = try { std.sys.Process.run(std.sys.command("setterm -cursor on"))? } catch { _ => { return 0 } }
+    0
+}
+
 // Single condition parser for `if` and `while`.
 // rest = text after keyword; want_body=true for one-line `if <lhs> <op> <rhs> <command>`.
 // result: 0=false, 1=true, 2=error (message already printed)
@@ -235,7 +376,7 @@ fn is_block_open(line: str) -> bool {
     false
 }
 
-fn eval_if(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn eval_if(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let rest = after_word(line, "if")
     let r = eval_cond(rest, "if", true)?
     if r == 2 { return 1 }
@@ -248,7 +389,7 @@ fn eval_if(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_
     dispatch(body, mut vars, mut subs, mut sub_lines, depth, path, n, in_script, fn_depth)?
 }
 
-fn eval_call(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn eval_call(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     if !in_script {
         print_line("error: call: only in scripts")?
         return 1
@@ -319,11 +460,11 @@ fn eval_call(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut su
 }
 
 // result: 0=ok, 1=error/unknown, 2=exit, 3=return from fn
-fn dispatch(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn dispatch(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>, depth: u64, path: str, n: str, in_script: bool, fn_depth: u64) -> u64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let cmd = cmd_name(line)
     if cmd.is_empty() || cmd.starts_with("#") { return 0 }
     if cmd == "help" {
-        print_line("commands: help ver echo set add sub if while fn call return run exit")?
+        print_line("commands: help ver echo set add sub if while fn call return screen run exit")?
         return 0
     }
     if cmd == "ver" {
@@ -378,6 +519,11 @@ fn dispatch(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub
     if cmd == "call" {
         return eval_call(line, mut vars, mut subs, mut sub_lines, depth, path, n, in_script, fn_depth)?
     }
+    if cmd == "screen" {
+        let rbuf = std.bytes.Bytes.new()
+        let rline = std.bytes.Bytes.new()
+        return draw_screen(mut rbuf, mut rline)?
+    }
     if cmd == "exit" {
         return 2
     }
@@ -413,7 +559,7 @@ fn dispatch(line: str, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub
     1
 }
 
-fn do_run(arg: str, new_depth: u64, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn do_run(arg: str, new_depth: u64, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let arg2 = expand_vars(arg, vars)
     if arg2.is_empty() {
         print_line("usage: run <path> [args…]")?
@@ -429,7 +575,7 @@ fn do_run(arg: str, new_depth: u64, mut vars: Map<str, str>, mut subs: Map<str, 
     rc
 }
 
-fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, str>, mut sub_lines: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     if depth > 8 {
         print_line("error: run: too deep")?
         return 1
@@ -661,7 +807,7 @@ fn run_file(path: str, depth: u64, mut vars: Map<str, str>, mut subs: Map<str, s
     0
 }
 
-pub fn main() needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+pub fn main() needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     std.sys.Stdio.write_out("Blood-OS 0.1 (generic)\n")?
     std.sys.Stdio.write_out("Type 'help' for commands.\n")?
     let vars = Map.new<str, str>()
@@ -671,50 +817,10 @@ pub fn main() needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.M
     let line = std.bytes.Bytes.new()
     loop {
         std.sys.Stdio.write_out("bloodos> ")?
-        loop {
-            let view = buf.view_of()
-            let i: u64 = 0
-            let found = false
-            loop {
-                if i >= view.len() { break }
-                let b = view[i]
-                if b == 10 {
-                    let j: u64 = 0
-                    loop {
-                        if j >= i { break }
-                        line.push_byte(view[j])
-                        j = j + 1
-                    }
-                    let rest = std.bytes.Bytes.new()
-                    let k = i + 1
-                    loop {
-                        if k >= view.len() { break }
-                        rest.push_byte(view[k])
-                        k = k + 1
-                    }
-                    buf = rest
-                    found = true
-                    break
-                }
-                i = i + 1
-            }
-            if found { break }
-
-            let v2 = buf.view_of()
-            let m: u64 = 0
-            loop {
-                if m >= v2.len() { break }
-                line.push_byte(v2[m])
-                m = m + 1
-            }
-            buf = std.bytes.Bytes.new()
-
-            let n = std.sys.Stdio.read_in(mut buf)?
-            if n == 0 {
-                if line.len() > 0 { break }
-                std.sys.Stdio.write_out("\n")?
-                return
-            }
+        let got = read_line(mut buf, mut line)?
+        if got == 0 {
+            std.sys.Stdio.write_out("\n")?
+            return
         }
 
         let s = line.to_str()?

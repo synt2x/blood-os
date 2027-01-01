@@ -65,12 +65,66 @@ fn print_line(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("\n")?
 }
 
+fn starts_with_word(s: str, word: str) -> bool {
+    if !s.starts_with(word) { return false }
+    if s.len() == word.len() { return true }
+    let b = std.bytes.of_str(s)[word.len()]
+    b == 32
+}
+
+fn after_word(s: str, word: str) -> str {
+    if s.len() <= word.len() { return "" }
+    trim_line(s[word.len()..s.len()].clone())
+}
+
+fn eval_if(line: str, mut vars: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let rest = after_word(line, "if")
+    if rest.is_empty() {
+        print_line("usage: if <lhs> ==|!= <rhs> <command>")?
+        return 1
+    }
+    let sp1 = rest.find(" ") ?? rest.len()
+    if sp1 >= rest.len() {
+        print_line("usage: if <lhs> ==|!= <rhs> <command>")?
+        return 1
+    }
+    let lhs = rest[0..sp1].clone()
+    let rest2 = trim_line(rest[sp1 + 1..rest.len()].clone())
+    let sp2 = rest2.find(" ") ?? rest2.len()
+    if sp2 >= rest2.len() {
+        print_line("error: if: expected == or !=")?
+        return 1
+    }
+    let op = rest2[0..sp2].clone()
+    if op != "==" && op != "!=" {
+        print_line("error: if: expected == or !=")?
+        return 1
+    }
+    let rest3 = trim_line(rest2[sp2 + 1..rest2.len()].clone())
+    let sp3 = rest3.find(" ") ?? rest3.len()
+    if sp3 >= rest3.len() {
+        print_line("usage: if <lhs> ==|!= <rhs> <command>")?
+        return 1
+    }
+    let rhs = rest3[0..sp3].clone()
+    let body = trim_line(rest3[sp3 + 1..rest3.len()].clone())
+    if body.is_empty() {
+        print_line("usage: if <lhs> ==|!= <rhs> <command>")?
+        return 1
+    }
+    let cond = if op == "==" { lhs == rhs } else { lhs != rhs }
+    if cond {
+        return dispatch(body, mut vars)?
+    }
+    0
+}
+
 // result: 0=ok, 1=error/unknown, 2=exit
 fn dispatch(line: str, mut vars: Map<str, str>) -> u64 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let cmd = cmd_name(line)
     if cmd.is_empty() || cmd.starts_with("#") { return 0 }
     if cmd == "help" {
-        print_line("commands: help ver echo set run exit")?
+        print_line("commands: help ver echo set if run exit")?
         return 0
     }
     if cmd == "ver" {
@@ -93,6 +147,9 @@ fn dispatch(line: str, mut vars: Map<str, str>) -> u64 needs { std.sys.Stdio, st
         let expanded = expand_vars(cmd_arg(line), vars)
         print_line(expanded)?
         return 0
+    }
+    if cmd == "if" {
+        return eval_if(line, mut vars)?
     }
     if cmd == "exit" {
         return 2
